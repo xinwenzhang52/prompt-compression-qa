@@ -21,8 +21,8 @@ separately. The demo runs the same code as the experiments.
 |---|---|---|---|
 | Full article (no compression) | `full` | evaluation | done |
 | Head / tail / head+tail truncation | `trunc_head`, `trunc_tail`, `trunc_headtail` | evaluation | done |
-| BM25 chunk selection | `bm25`, `bm25_fixed` | retrieval + demo | to do |
-| Embedding chunk selection | `embedding`, `embedding_fixed` | retrieval + demo | to do |
+| BM25 chunk selection | `bm25`, `bm25_fixed` | retrieval + demo | done |
+| Embedding chunk selection | `embedding`, `embedding_fixed` | retrieval + demo | written; not yet run with the real embedding model |
 | LLMLingua-2 | `llmlingua2` | neural compressors | to do |
 | LongLLMLingua | `longllmlingua` | neural compressors | to do |
 | Selective Context | `selective_context` | neural compressors | to do |
@@ -61,6 +61,13 @@ With a real model, after filling in the prices in `experiments/config.yaml`:
 python experiments/run_compress.py --method full --set pilot
 python experiments/run_answer.py   --method full --set pilot --model haiku
 python experiments/evaluate.py     --set pilot
+```
+
+One method at one retention level, for example BM25 at 25%:
+
+```bash
+python experiments/run_compress.py --method bm25 --set pilot --ratios 0.25
+python experiments/run_answer.py   --method bm25 --set pilot --ratios 0.25 --model haiku
 ```
 
 `run_answer.py` can be re-run safely; it skips questions that already have an answer.
@@ -112,6 +119,11 @@ tests/               unit, integration, and demo smoke tests
 
 - The answer path has been run only with the mock model and a fake API client, not
   with the real API.
+- The embedding methods have been tested only with a small fake encoder. The first real
+  run downloads the model (`sentence-transformers/all-MiniLM-L6-v2`).
+- Retrieval methods keep whole chunks, so they use a little less than the budget
+  (about 23-24% at a 25% target). Plot against the actual retention, which is recorded.
+- The chunk size (128 tokens) is a default, not a tuned value. Tune it on the pilot set only.
 - Prices in `experiments/config.yaml` are empty, so cost is reported as missing.
 - Batch processing for the answer step is not implemented.
 - `requirements.txt` is not pinned yet; pin the tested versions before the final submission.

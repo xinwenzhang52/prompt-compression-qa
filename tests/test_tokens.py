@@ -40,3 +40,43 @@ def test_truncate_head_and_tail(make):
 
 def test_env_selects_tokenizer():
     assert get_tokenizer().name == "regex"  # set by the autouse fixture
+
+
+class ByteEncoding:
+    """One token per UTF-8 byte: the hardest case for cutting inside a character."""
+
+    def encode(self, text, disallowed_special=()):
+        return list(text.encode("utf-8"))
+
+    def decode(self, ids):
+        return bytes(ids).decode("utf-8", errors="replace")
+
+
+@pytest.mark.parametrize("make", [RegexTokenizer, lambda: TiktokenTokenizer(encoding=ByteEncoding())])
+@pytest.mark.parametrize("size", [1, 3, 7, 1000])
+def test_split_pieces_join_back_to_the_text(make, size):
+    tok = make()
+    text = "  The caf\u00e9 \u2014 \u201cquoted\u201d \u2014 opens at 9. Then it closes.\n\n Next paragraph\u2019s start. "
+    pieces = tok.split(text, size)
+    assert "".join(pieces) == text
+    assert all(pieces)
+    assert "\ufffd" not in "".join(pieces)
+    if size == 1000:
+        assert pieces == [text]
+
+
+def test_split_respects_the_chunk_size(tokenizer):
+    pieces = tokenizer.split("a b c d e f g h i j", 4)
+    assert [tokenizer.count(p) for p in pieces] == [4, 4, 2]
+    with pytest.raises(ValueError):
+        tokenizer.split("a b", 0)
+
+
+def test_truncate_never_leaves_half_a_character():
+    tok = TiktokenTokenizer(encoding=ByteEncoding())
+    text = "caf\u00e9 \u2014 bar"          # \u00e9 is 2 bytes, \u2014 is 3 bytes
+    for n in range(1, len(text.encode("utf-8"))):
+        assert "\ufffd" not in tok.truncate(text, n, "head")
+        assert "\ufffd" not in tok.truncate(text, n, "tail")
+        assert text.startswith(tok.truncate(text, n, "head"))
+        assert text.endswith(tok.truncate(text, n, "tail"))

@@ -50,6 +50,16 @@ Rules:
 - A method in the stub modules is finished when you replace `StubCompressor` with
   `Compressor` and delete `owner`.
 
+Per-method settings (chunk size, model name, and so on) are constructor arguments. To
+change one for the experiments and the demo together, add it to the config:
+
+```yaml
+method_params:
+  bm25: {chunk_tokens: 96}
+```
+
+The values used are saved in each output file's `.meta.json`.
+
 The query passed as `question` is the question text. Whether the four options are
 added is one setting for all methods: `query_includes_options` in the config.
 

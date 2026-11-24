@@ -31,8 +31,8 @@ def test_stubs_say_they_are_not_implemented(name, articles):
 # picked up here automatically.
 @pytest.mark.parametrize("name", implemented())
 @pytest.mark.parametrize("ratio", RATIOS)
-def test_contract(name, ratio, articles):
-    compressor = get_compressor(name)
+def test_contract(name, ratio, articles, make_compressor):
+    compressor = make_compressor(name)
     document = articles[0].text
     result = compressor.compress(document, "What happens in part 1?", ratio)
 
@@ -53,8 +53,8 @@ def test_contract(name, ratio, articles):
 
 
 @pytest.mark.parametrize("name", implemented())
-def test_question_agnostic_methods_ignore_the_question(name, articles):
-    compressor = get_compressor(name)
+def test_question_agnostic_methods_ignore_the_question(name, articles, make_compressor):
+    compressor = make_compressor(name)
     if compressor.question_aware:
         pytest.skip("question-aware method")
     a = compressor.compress(articles[0].text, "first question", 0.5).text

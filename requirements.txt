@@ -7,6 +7,8 @@ anthropic
 streamlit
 pytest
 
+# Retrieval (embedding chunk selection). BM25 is implemented in the repo and needs nothing.
+sentence-transformers
+
 # Method owners: add your packages here when your method lands, with the versions you tested.
-# retrieval:          rank-bm25, sentence-transformers
 # neural compressors: llmlingua, torch, transformers

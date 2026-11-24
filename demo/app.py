@@ -37,7 +37,8 @@ def load_samples(samples_path: str, data_dir: str):
 
 @st.cache_resource(show_spinner="Loading the compression method...")
 def load_compressor(name: str):
-    compressor = get_compressor(name, tokenizer=get_tokenizer(CONFIG["tokenizer"]))
+    params = (CONFIG.get("method_params") or {}).get(name, {})
+    compressor = get_compressor(name, tokenizer=get_tokenizer(CONFIG["tokenizer"]), **params)
     compressor.ensure_setup()
     return compressor
 

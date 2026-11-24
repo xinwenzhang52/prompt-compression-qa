@@ -13,6 +13,7 @@ import re
 from functools import lru_cache
 
 DEFAULT_TOKENIZER = "cl100k_base"
+_BROKEN = "\ufffd"  # what a cut-off multi-byte character decodes to
 
 
 class Tokenizer:
@@ -25,6 +26,14 @@ class Tokenizer:
 
     def truncate(self, text: str, max_tokens: int, side: str = "head") -> str:
         """Keep the first (side="head") or last (side="tail") `max_tokens` tokens."""
+        raise NotImplementedError
+
+    def split(self, text: str, chunk_tokens: int) -> list[str]:
+        """Cut `text` into consecutive pieces of about `chunk_tokens` tokens each.
+
+        The pieces join back to exactly `text`. Cuts fall on token boundaries, so they
+        can fall in the middle of a sentence.
+        """
         raise NotImplementedError
 
 
@@ -54,7 +63,26 @@ class TiktokenTokenizer(Tokenizer):
         if len(ids) <= max_tokens:
             return text
         kept = ids[:max_tokens] if side == "head" else ids[-max_tokens:]
-        return self._enc.decode(kept)
+        out = self._enc.decode(kept)
+        # A cut inside a multi-byte character decodes to U+FFFD; drop the broken edge.
+        if _BROKEN not in text:
+            out = out.rstrip(_BROKEN) if side == "head" else out.lstrip(_BROKEN)
+        return out
+
+    def split(self, text: str, chunk_tokens: int) -> list[str]:
+        _check_chunk(chunk_tokens)
+        ids = self._encode(text)
+        pieces, start = [], 0
+        while start < len(ids):
+            end = min(start + chunk_tokens, len(ids))
+            piece = self._enc.decode(ids[start:end])
+            # Move the cut forward until it does not fall inside a multi-byte character.
+            while end < len(ids) and piece.endswith(_BROKEN) and _BROKEN not in text:
+                end += 1
+                piece = self._enc.decode(ids[start:end])
+            pieces.append(piece)
+            start = end
+        return pieces
 
 
 class RegexTokenizer(Tokenizer):
@@ -79,6 +107,17 @@ class RegexTokenizer(Tokenizer):
         if side == "head":
             return text[: spans[max_tokens - 1][1]]
         return text[spans[-max_tokens][0] :]
+
+    def split(self, text: str, chunk_tokens: int) -> list[str]:
+        _check_chunk(chunk_tokens)
+        starts = [m.start() for m in self._pattern.finditer(text)]
+        cuts = [0] + starts[chunk_tokens::chunk_tokens] + [len(text)]
+        return [text[a:b] for a, b in zip(cuts, cuts[1:]) if a < b]
+
+
+def _check_chunk(chunk_tokens: int) -> None:
+    if chunk_tokens < 1:
+        raise ValueError(f"chunk_tokens must be at least 1, got {chunk_tokens}")
 
 
 def _check_side(side: str) -> None:

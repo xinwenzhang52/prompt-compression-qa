@@ -3,9 +3,12 @@ need no dataset, no internet, and no API key."""
 from __future__ import annotations
 
 import json
+import zlib
 
+import numpy as np
 import pytest
 
+from pcqa.compressors import get_compressor
 from pcqa.data import load_quality
 from pcqa.tokens import RegexTokenizer
 
@@ -55,3 +58,24 @@ def quality_dir(tmp_path):
 @pytest.fixture
 def articles(quality_dir):
     return load_quality("train", quality_dir)
+
+
+def fake_encoder(texts):
+    """A tiny bag-of-words embedding, so embedding methods run without a model download."""
+    vectors = np.zeros((len(texts), 64))
+    for row, text in enumerate(texts):
+        for word in text.lower().split():
+            vectors[row, zlib.crc32(word.strip(".,?!").encode("utf-8")) % 64] += 1
+    return vectors
+
+
+@pytest.fixture
+def make_compressor():
+    """Build any registered method; embedding methods get the fake encoder."""
+
+    def make(name, **kwargs):
+        if name.startswith("embedding"):
+            kwargs.setdefault("encoder", fake_encoder)
+        return get_compressor(name, **kwargs)
+
+    return make

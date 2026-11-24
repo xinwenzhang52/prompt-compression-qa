@@ -53,7 +53,9 @@ def main() -> None:
     if args.limit:
         pairs = pairs[: args.limit]
 
-    compressor = get_compressor(args.method, tokenizer=get_tokenizer(config["tokenizer"]))
+    # Optional per-method settings, e.g. method_params: {bm25: {chunk_tokens: 96}} in the config.
+    params = (config.get("method_params") or {}).get(args.method, {})
+    compressor = get_compressor(args.method, tokenizer=get_tokenizer(config["tokenizer"]), **params)
     compressor.ensure_setup()
 
     for ratio, path in paths.items():
@@ -83,6 +85,7 @@ def main() -> None:
             "setup_time_s": compressor.setup_time_s,
             "tokenizer": compressor.tokenizer.name,
             "query_includes_options": include_options,
+            "method_params": params,
             "created_utc": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
             "platform": platform.platform(),
             "python": platform.python_version(),
