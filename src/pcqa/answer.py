@@ -1,0 +1,113 @@
+"""Answer models: the Anthropic API and an offline mock for development."""
+from __future__ import annotations
+
+import hashlib
+import time
+from typing import Protocol
+
+from pcqa.prompts import SYSTEM, build_prompt, parse_answer
+from pcqa.types import LETTERS, AnswerOutput, Question
+
+
+class Answerer(Protocol):
+    model_id: str
+
+    def answer(self, context: str, question: Question) -> AnswerOutput: ...
+
+
+class MockAnswerer:
+    """Picks a fixed pseudo-random letter per question. No API call, no key.
+
+    For pipeline and demo development only. Its records carry model "mock" so they
+    cannot be mistaken for real results.
+    """
+
+    model_id = "mock"
+
+    def answer(self, context: str, question: Question) -> AnswerOutput:
+        digest = hashlib.sha256(question.question_id.encode("utf-8")).digest()
+        letter = LETTERS[digest[0] % len(LETTERS)]
+        return AnswerOutput(
+            predicted=letter,
+            raw_response=letter,
+            api_input_tokens=None,
+            api_output_tokens=None,
+            latency_s=0.0,
+            cost_usd=None,
+        )
+
+
+class AnthropicAnswerer:
+    """Calls the Anthropic Messages API once per question.
+
+    `latency_s` is the wall-clock time of the call, including any retries made by the SDK.
+    `cost_usd` is None unless both prices are given.
+    """
+
+    def __init__(
+        self,
+        model_id: str,
+        max_tokens: int = 16,
+        temperature: float | None = None,
+        input_usd_per_mtok: float | None = None,
+        output_usd_per_mtok: float | None = None,
+        client=None,
+    ):
+        if client is None:
+            import anthropic
+
+            client = anthropic.Anthropic()  # reads ANTHROPIC_API_KEY
+        self.client = client
+        self.model_id = model_id
+        self.max_tokens = max_tokens
+        self.temperature = temperature
+        self.input_usd_per_mtok = input_usd_per_mtok
+        self.output_usd_per_mtok = output_usd_per_mtok
+
+    def _cost(self, input_tokens: int, output_tokens: int) -> float | None:
+        if self.input_usd_per_mtok is None or self.output_usd_per_mtok is None:
+            return None
+        return (input_tokens * self.input_usd_per_mtok + output_tokens * self.output_usd_per_mtok) / 1e6
+
+    def answer(self, context: str, question: Question) -> AnswerOutput:
+        request = dict(
+            model=self.model_id,
+            max_tokens=self.max_tokens,
+            system=SYSTEM,
+            messages=[{"role": "user", "content": build_prompt(context, question)}],
+        )
+        if self.temperature is not None:
+            request["temperature"] = self.temperature
+
+        start = time.perf_counter()
+        response = self.client.messages.create(**request)
+        latency = time.perf_counter() - start
+
+        reply = "".join(block.text for block in response.content if getattr(block, "type", None) == "text")
+        input_tokens = response.usage.input_tokens
+        output_tokens = response.usage.output_tokens
+        return AnswerOutput(
+            predicted=parse_answer(reply),
+            raw_response=reply,
+            api_input_tokens=input_tokens,
+            api_output_tokens=output_tokens,
+            latency_s=latency,
+            cost_usd=self._cost(input_tokens, output_tokens),
+        )
+
+
+def make_answerer(model_key: str, config: dict) -> Answerer:
+    """Build the answerer for a model key from the config (for example "haiku") or "mock"."""
+    if model_key == "mock":
+        return MockAnswerer()
+    answer_cfg = config["answer"]
+    if model_key not in answer_cfg["models"]:
+        raise KeyError(f"unknown model {model_key!r}; choose from {sorted(answer_cfg['models'])} or 'mock'")
+    model = answer_cfg["models"][model_key]
+    return AnthropicAnswerer(
+        model_id=model["id"],
+        max_tokens=answer_cfg["max_tokens"],
+        temperature=answer_cfg.get("temperature"),
+        input_usd_per_mtok=model.get("input_usd_per_mtok"),
+        output_usd_per_mtok=model.get("output_usd_per_mtok"),
+    )

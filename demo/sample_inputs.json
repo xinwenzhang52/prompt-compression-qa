@@ -1,0 +1,11 @@
+{
+  "description": "Questions offered in the demo. All are from the pilot set (train split).",
+  "question_set": "pilot",
+  "question_ids": [
+    "20038_7R91RXMD_4",
+    "20046_QSYCQ0A7_1",
+    "20069_G0S3V2SJ_2",
+    "23767_EDRV7U74_6",
+    "24977_63MMCMYX_2"
+  ]
+}

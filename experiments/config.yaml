@@ -1,0 +1,41 @@
+# Shared experiment settings. Paths are relative to the repository root.
+
+data_dir: data/raw
+results_dir: results
+
+# One tokenizer for all retention measurements (see src/pcqa/tokens.py).
+tokenizer: cl100k_base
+
+retention_ratios: [0.25, 0.5, 0.75]
+
+# What question-aware compressors receive as the query. One setting for all methods.
+# false = the question only; true = the question plus the four options.
+query_includes_options: false
+
+question_sets:
+  # Development: pipeline checks, cost estimates, tuning. Taken from the train split
+  # so that the evaluation data never informs a design decision.
+  pilot:
+    split: train
+    question_ids: data/pilot_question_ids.json
+  # Held-out evaluation. null = every dev question (2,086). Replace with a fixed
+  # list file once the pilot has settled the sample size.
+  eval:
+    split: dev
+    question_ids: null
+
+answer:
+  max_tokens: 16
+  temperature: null          # null = do not send the parameter
+  models:
+    haiku:
+      id: claude-haiku-5-5   # confirm the model id in the API docs before the first run
+      input_usd_per_mtok: null    # fill in from the official pricing page;
+      output_usd_per_mtok: null   # cost is recorded as null until both are set
+
+bootstrap:
+  n_resamples: 2000
+  seed: 0
+
+demo:
+  sample_inputs: demo/sample_inputs.json
