@@ -47,6 +47,7 @@ def test_anthropic_answerer_request_and_cost(articles):
     request = client.requests[0]
     assert request["model"] == "some-model" and request["max_tokens"] == 16
     assert "temperature" not in request  # not sent unless configured
+    assert "thinking" not in request and "output_config" not in request
     assert "compressed passage" in request["messages"][0]["content"]
     assert out.predicted == "B" and out.raw_response == "Answer: B"
     assert (out.api_input_tokens, out.api_output_tokens) == (2000, 4)
@@ -68,3 +69,50 @@ def test_mismatched_record_is_rejected(articles):
     except ValueError:
         return
     raise AssertionError("expected a ValueError")
+
+
+def test_anthropic_answerer_sends_thinking_and_effort_when_configured(articles):
+    client = FakeClient(reply="C")
+    answerer = AnthropicAnswerer("some-model", client=client, thinking="disabled", effort="low", max_tokens=16)
+    answerer.answer("passage", articles[0].questions[0])
+    request = client.requests[0]
+    assert request["thinking"] == {"type": "disabled"}
+    assert request["output_config"] == {"effort": "low"}
+
+
+def test_anthropic_answerer_rejects_unknown_thinking_setting():
+    try:
+        AnthropicAnswerer("some-model", client=FakeClient(), thinking="off")
+    except ValueError:
+        return
+    raise AssertionError("expected a ValueError")
+
+
+def test_a_reply_cut_off_before_any_text_is_recorded_as_no_answer(articles):
+    """What Haiku 5.5 returns when thinking uses up max_tokens: a thinking block, no text."""
+    from types import SimpleNamespace
+
+    client = FakeClient()
+    client.messages = SimpleNamespace(
+        create=lambda **request: SimpleNamespace(
+            content=[SimpleNamespace(type="thinking", thinking="...")],
+            usage=SimpleNamespace(input_tokens=1500, output_tokens=16),
+        )
+    )
+    out = AnthropicAnswerer("some-model", client=client).answer("passage", articles[0].questions[0])
+    assert out.predicted is None and out.raw_response == ""
+
+
+def test_config_settings_reach_the_answerer(monkeypatch):
+    import anthropic
+
+    from pcqa.answer import make_answerer
+    from pcqa.config import load_config
+
+    monkeypatch.setattr(anthropic, "Anthropic", lambda: FakeClient())
+    config = load_config()
+    answerer = make_answerer("haiku", config)
+    assert answerer.model_id == "claude-haiku-5-5"
+    assert answerer.thinking == config["answer"]["thinking"]
+    assert answerer.max_tokens == config["answer"]["max_tokens"]
+    assert answerer.input_usd_per_mtok == 0.10 and answerer.output_usd_per_mtok == 0.50

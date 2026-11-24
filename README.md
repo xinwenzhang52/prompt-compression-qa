@@ -55,7 +55,7 @@ python experiments/run_answer.py   --method trunc_head --set pilot --model mock
 python experiments/evaluate.py     --set pilot
 ```
 
-With a real model, after filling in the prices in `experiments/config.yaml`:
+With a real model (put `ANTHROPIC_API_KEY` in `.env` first; try `--limit 3` on the first run):
 
 ```bash
 python experiments/run_compress.py --method full --set pilot
@@ -119,11 +119,12 @@ tests/               unit, integration, and demo smoke tests
 
 - The answer path has been run only with the mock model and a fake API client, not
   with the real API.
-- The embedding methods have been tested only with a small fake encoder. The first real
-  run downloads the model (`sentence-transformers/all-MiniLM-L6-v2`).
+- The embedding methods run with the real model (`sentence-transformers/all-MiniLM-L6-v2`,
+  downloaded on first use). The unit tests use a small fake encoder instead.
 - Retrieval methods keep whole chunks, so they use a little less than the budget
   (about 23-24% at a 25% target). Plot against the actual retention, which is recorded.
 - The chunk size (128 tokens) is a default, not a tuned value. Tune it on the pilot set only.
-- Prices in `experiments/config.yaml` are empty, so cost is reported as missing.
+- The answer settings in `experiments/config.yaml` (thinking off, 16 output tokens) are a
+  proposal. Agree on them as a team before the main evaluation, then keep them fixed.
 - Batch processing for the answer step is not implemented.
 - `requirements.txt` is not pinned yet; pin the tested versions before the final submission.

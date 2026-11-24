@@ -12,6 +12,8 @@ already have an answer in the output file are skipped.
 from __future__ import annotations
 
 import argparse
+import datetime as dt
+import json
 import sys
 
 from pcqa.answer import make_answerer
@@ -19,6 +21,7 @@ from pcqa.config import load_config, load_env, resolve
 from pcqa.data import load_quality
 from pcqa.io import answers_path, compressed_path, read_jsonl, validate_answer, validate_compressed, write_jsonl
 from pcqa.pipeline import answer_question
+from pcqa.prompts import PROMPT_VERSION
 
 
 def main() -> None:
@@ -54,12 +57,36 @@ def main() -> None:
             compressed = compressed[: args.limit]
         todo = [r for r in compressed if r["question_id"] not in done]
 
-        n_new = 0
+        n_new = n_correct = n_unparsed = 0
         for record in todo:
             answer = answer_question(answerer, questions[record["question_id"]], record)
             # Append one line at a time so that an interrupted run loses nothing.
             n_new += write_jsonl(target, [validate_answer(answer)], append=True)
-        print(f"{target.relative_to(results_dir)}: {n_new} new answers, {len(done)} already present")
+            n_correct += answer["correct"]
+            n_unparsed += answer["predicted"] is None
+        print(
+            f"{target.relative_to(results_dir)}: {n_new} new answers "
+            f"({n_correct} correct, {n_unparsed} without a clear answer), {len(done)} already present"
+        )
+        if n_new and n_unparsed == n_new:
+            print(
+                "  warning: no reply could be read as A-D. Check the answer settings in the config "
+                "(max_tokens may be too small while thinking is on) and look at raw_response."
+            )
+        if n_new:
+            settings = {k: v for k, v in config["answer"].items() if k != "models"}
+            meta = {
+                "method": args.method,
+                "target_ratio": ratio,
+                "question_set": args.question_set,
+                "model_key": args.model,
+                "model_id": answerer.model_id,
+                "prompt_version": PROMPT_VERSION,
+                "answer_settings": settings if args.model != "mock" else {},
+                "prices": config["answer"]["models"].get(args.model, {}),
+                "updated_utc": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+            }
+            target.with_suffix(".meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

@@ -24,14 +24,25 @@ question_sets:
     split: dev
     question_ids: null
 
+# Answer model settings. Agree on these as a team, then do not change them between runs.
+#
+# Claude Haiku 5.5 thinks by default and thinking tokens count toward max_tokens, so a
+# small max_tokens can end the reply before any text. Two consistent choices:
+#   a) thinking: disabled, max_tokens: 16      (used here: the reply is one letter;
+#                                               cost is then almost all input tokens)
+#   b) thinking: null, effort: low, max_tokens: 1024   (model may think before answering)
 answer:
   max_tokens: 16
-  temperature: null          # null = do not send the parameter
+  thinking: disabled         # disabled | adaptive | null (null = API default, which is on)
+  effort: null               # sent as output_config.effort; null = API default
+  temperature: null          # leave null: Haiku 5.5 rejects sampling parameters
   models:
     haiku:
-      id: claude-haiku-5-5   # confirm the model id in the API docs before the first run
-      input_usd_per_mtok: null    # fill in from the official pricing page;
-      output_usd_per_mtok: null   # cost is recorded as null until both are set
+      id: claude-haiku-5-5
+      # USD per million tokens for prompts up to 100,000 tokens. From the official pricing
+      # page (platform.claude.com/docs/en/about-claude/pricing), checked 2026-11-24.
+      input_usd_per_mtok: 0.10
+      output_usd_per_mtok: 0.50
 
 bootstrap:
   n_resamples: 2000

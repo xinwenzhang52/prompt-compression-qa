@@ -42,6 +42,12 @@ class AnthropicAnswerer:
 
     `latency_s` is the wall-clock time of the call, including any retries made by the SDK.
     `cost_usd` is None unless both prices are given.
+
+    Claude Haiku 5.5 thinks by default, and thinking tokens count toward `max_tokens`,
+    so a small `max_tokens` can end the reply before any text. Either turn thinking off
+    (`thinking="disabled"`, the default in our config: the answer is one letter) or
+    leave it on and raise `max_tokens`. `effort` is sent as `output_config.effort`.
+    The model rejects sampling parameters, so leave `temperature` unset for it.
     """
 
     def __init__(
@@ -49,10 +55,14 @@ class AnthropicAnswerer:
         model_id: str,
         max_tokens: int = 16,
         temperature: float | None = None,
+        thinking: str | None = None,
+        effort: str | None = None,
         input_usd_per_mtok: float | None = None,
         output_usd_per_mtok: float | None = None,
         client=None,
     ):
+        if thinking not in (None, "disabled", "adaptive"):
+            raise ValueError(f"thinking must be 'disabled', 'adaptive', or None, got {thinking!r}")
         if client is None:
             import anthropic
 
@@ -61,6 +71,8 @@ class AnthropicAnswerer:
         self.model_id = model_id
         self.max_tokens = max_tokens
         self.temperature = temperature
+        self.thinking = thinking
+        self.effort = effort
         self.input_usd_per_mtok = input_usd_per_mtok
         self.output_usd_per_mtok = output_usd_per_mtok
 
@@ -78,6 +90,10 @@ class AnthropicAnswerer:
         )
         if self.temperature is not None:
             request["temperature"] = self.temperature
+        if self.thinking is not None:
+            request["thinking"] = {"type": self.thinking}
+        if self.effort is not None:
+            request["output_config"] = {"effort": self.effort}
 
         start = time.perf_counter()
         response = self.client.messages.create(**request)
@@ -108,6 +124,8 @@ def make_answerer(model_key: str, config: dict) -> Answerer:
         model_id=model["id"],
         max_tokens=answer_cfg["max_tokens"],
         temperature=answer_cfg.get("temperature"),
+        thinking=answer_cfg.get("thinking"),
+        effort=answer_cfg.get("effort"),
         input_usd_per_mtok=model.get("input_usd_per_mtok"),
         output_usd_per_mtok=model.get("output_usd_per_mtok"),
     )
