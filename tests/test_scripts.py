@@ -98,3 +98,27 @@ def test_tagged_tuning_runs_do_not_overwrite_each_other(config_path, tmp_path, m
     assert large[0]["method"] == "bm25-c32" and large[0]["meta"]["chunk_tokens"] == 32
     assert run("run_answer.py", "--method", "bm25-c16", "--ratios", "0.5", "--model", "mock",
                monkeypatch=monkeypatch, config=config_path) == 0
+
+
+def test_run_all_adds_both_baselines(config_path, tmp_path, monkeypatch):
+    assert run("run_all.py", "--methods", "bm25", "--ratios", "0.5", "--model", "mock", "--workers", "2",
+               monkeypatch=monkeypatch, config=config_path) == 0
+    produced = sorted(p.name for p in (tmp_path / "results/answers/pilot/mock_v2").glob("*.jsonl"))
+    assert produced == ["bm25_r0.50.jsonl", "full_r1.00.jsonl", "no_passage_r0.00.jsonl", "trunc_head_r0.50.jsonl"]
+    empty = lines(tmp_path / "results/compressed/pilot/no_passage_r0.00.jsonl")[0]
+    assert empty["compressed_text"] == "" and empty["output_tokens"] == 0 and empty["target_ratio"] == 0.0
+
+
+def test_analyze_writes_tables_and_a_figure(config_path, tmp_path, monkeypatch, capsys):
+    run("run_all.py", "--methods", "bm25", "bm25_fixed", "--model", "mock", monkeypatch=monkeypatch, config=config_path)
+    capsys.readouterr()
+    assert run("analyze.py", "--model", "mock", monkeypatch=monkeypatch, config=config_path) == 0
+    out = capsys.readouterr().out
+    folder = tmp_path / "results/analysis/pilot_mock_v2"
+    assert {"summary.csv", "paired.csv", "oracle.csv"} <= {p.name for p in folder.iterdir()}
+    paired = (folder / "paired.csv").read_text()
+    assert "sentence-aligned vs fixed-length" in paired and "vs full article" in paired and "vs head truncation" in paired
+    assert "oracle over 3 methods" in out  # trunc_head, bm25, bm25_fixed
+    pytest.importorskip("matplotlib")
+    assert (folder / "accuracy_vs_retention.png").stat().st_size > 10_000
+    assert not (folder / "accuracy_vs_cost.png").exists()  # the mock model has no cost

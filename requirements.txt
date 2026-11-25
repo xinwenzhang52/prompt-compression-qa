@@ -6,6 +6,7 @@ tiktoken
 anthropic
 streamlit
 pytest
+matplotlib
 
 # Retrieval (embedding chunk selection). BM25 is implemented in the repo and needs nothing.
 sentence-transformers

@@ -1,6 +1,6 @@
 import math
 
-from pcqa.stats import accuracy, bootstrap_ci, summarize
+from pcqa.stats import accuracy, bootstrap_ci, paired_difference, summarize
 
 
 def rec(article, correct, hard=False, cost=0.001, model="m", method="x", ratio=0.5):
@@ -57,3 +57,28 @@ def test_prompt_versions_are_summarized_separately():
     old = {**rec("a", True), "prompt_version": "v1"}
     rows = summarize([old, rec("a", False)], n_resamples=50)
     assert [(r["prompt_version"], r["accuracy"]) for r in rows] == [("v1", 1.0), ("v2", 0.0)]
+
+
+def paired_rec(question, article, correct):
+    return {"question_id": question, "article_id": article, "correct": correct}
+
+
+def test_paired_difference_counts_and_sign():
+    # Five articles, each with two questions B gets right and two it gets wrong.
+    a = [paired_rec(f"q{i}", f"a{i % 5}", True) for i in range(20)]
+    b = [paired_rec(f"q{i}", f"a{i % 5}", i % 2 == 0) for i in range(20)]
+    out = paired_difference(a, b, n_resamples=300)
+    assert out["n_questions"] == 20 and out["n_articles"] == 5
+    assert out["accuracy_a"] == 1.0 and out["accuracy_b"] == 0.5 and out["difference"] == 0.5
+    assert out["only_a_correct"] == 10 and out["only_b_correct"] == 0
+    assert out["ci_low"] > 0                      # A is reliably better
+    back = paired_difference(b, a, n_resamples=300)
+    assert back["difference"] == -0.5 and back["ci_high"] < 0
+
+
+def test_paired_difference_uses_only_shared_questions_and_handles_ties():
+    a = [paired_rec("q1", "a", True), paired_rec("q2", "a", False), paired_rec("q9", "b", True)]
+    b = [paired_rec("q1", "a", True), paired_rec("q2", "a", False)]
+    out = paired_difference(a, b, n_resamples=50)
+    assert out["n_questions"] == 2 and out["difference"] == 0.0 and (out["ci_low"], out["ci_high"]) == (0.0, 0.0)
+    assert paired_difference(a, [], n_resamples=10)["n_questions"] == 0

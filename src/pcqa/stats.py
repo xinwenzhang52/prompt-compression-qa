@@ -35,6 +35,51 @@ def bootstrap_ci(records: Iterable[dict], n_resamples: int = 2000, seed: int = 0
     return float(lo), float(hi)
 
 
+def paired_difference(
+    records_a: Iterable[dict], records_b: Iterable[dict], n_resamples: int = 2000, seed: int = 0, alpha: float = 0.05
+) -> dict:
+    """Accuracy of A minus accuracy of B on the questions both have, question by question.
+
+    The confidence interval resamples articles, like `bootstrap_ci`. Because both
+    methods answer the same questions, this is much more sensitive than comparing two
+    separate intervals. If the interval excludes 0, the difference is unlikely to be chance.
+    """
+    a = {r["question_id"]: r for r in records_a}
+    b = {r["question_id"]: r for r in records_b}
+    common = sorted(set(a) & set(b))
+    result = {
+        "n_questions": len(common),
+        "n_articles": len({a[q]["article_id"] for q in common}),
+        "accuracy_a": float("nan"), "accuracy_b": float("nan"), "difference": float("nan"),
+        "ci_low": float("nan"), "ci_high": float("nan"), "only_a_correct": 0, "only_b_correct": 0,
+    }
+    if not common:
+        return result
+    diff: dict[str, float] = defaultdict(float)
+    count: dict[str, int] = defaultdict(int)
+    for q in common:
+        article = a[q]["article_id"]
+        diff[article] += int(a[q]["correct"]) - int(b[q]["correct"])
+        count[article] += 1
+    ids = sorted(count)
+    d = np.array([diff[i] for i in ids])
+    n = np.array([count[i] for i in ids], dtype=float)
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, len(ids), size=(n_resamples, len(ids)))
+    samples = d[idx].sum(axis=1) / n[idx].sum(axis=1)
+    lo, hi = np.quantile(samples, [alpha / 2, 1 - alpha / 2])
+    result.update(
+        accuracy_a=float(np.mean([a[q]["correct"] for q in common])),
+        accuracy_b=float(np.mean([b[q]["correct"] for q in common])),
+        difference=float(d.sum() / n.sum()),
+        ci_low=float(lo),
+        ci_high=float(hi),
+        only_a_correct=sum(a[q]["correct"] and not b[q]["correct"] for q in common),
+        only_b_correct=sum(b[q]["correct"] and not a[q]["correct"] for q in common),
+    )
+    return result
+
+
 def _mean(values: list) -> float | None:
     """Mean, or None if any value is missing (so partial costs are never reported)."""
     if not values or any(v is None for v in values):

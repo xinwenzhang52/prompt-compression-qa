@@ -23,6 +23,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from pcqa.answer import make_answerer
+from pcqa.compressors import FIXED_RATIOS
 from pcqa.config import load_config, load_env, resolve
 from pcqa.data import load_quality
 from pcqa.io import answers_path, compressed_path, read_jsonl, validate_answer, validate_compressed, write_jsonl
@@ -42,7 +43,10 @@ def main() -> None:
 
     load_env()
     config = load_config(args.config)
-    ratios = [1.0] if args.method == "full" else (args.ratios or config["retention_ratios"])
+    if args.method in FIXED_RATIOS:
+        ratios = [FIXED_RATIOS[args.method]]
+    else:
+        ratios = args.ratios or config["retention_ratios"]
     results_dir = resolve(config["results_dir"])
     workers = max(1, args.workers or config["answer"].get("workers") or 1)
 

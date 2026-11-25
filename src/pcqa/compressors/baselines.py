@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pcqa.compressors import register
 from pcqa.compressors.base import Compressor
+from pcqa.types import CompressionResult
 
 ELLIPSIS = "\n[...]\n"
 
@@ -15,6 +16,30 @@ class FullContext(Compressor):
 
     def _compress(self, document: str, question: str, target_tokens: int) -> str:
         return document
+
+
+@register
+class NoPassage(Compressor):
+    """No article at all: the model sees only the question and the options.
+
+    Shows how much the model can answer without reading, which is the floor for every
+    compression method. Run it at ratio 0.0 (the scripts do this for you).
+    """
+
+    name = "no_passage"
+
+    def _compress(self, document: str, question: str, target_tokens: int) -> str:
+        return ""
+
+    def compress(self, document: str, question: str, target_ratio: float = 0.0) -> CompressionResult:
+        self.ensure_setup()
+        return CompressionResult(
+            text="",
+            input_tokens=self.tokenizer.count(document),
+            output_tokens=0,
+            target_tokens=0,
+            compress_time_s=0.0,
+        )
 
 
 @register

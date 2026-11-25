@@ -1,0 +1,4 @@
+target_ratio,n_methods,n_questions,best_single_method,best_single_accuracy,oracle_accuracy,full_article_accuracy,methods
+0.25,5,50,embedding_fixed,0.72,0.86,0.76,bm25 bm25_fixed embedding embedding_fixed trunc_head
+0.5,5,50,bm25_fixed,0.8,0.94,0.76,bm25 bm25_fixed embedding embedding_fixed trunc_head
+0.75,5,50,embedding,0.78,0.86,0.76,bm25 bm25_fixed embedding embedding_fixed trunc_head

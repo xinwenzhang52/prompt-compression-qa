@@ -22,6 +22,10 @@ _MODULES = (
 )
 
 
+# Methods that are not swept over the retention ratios: they run once, at this ratio.
+FIXED_RATIOS = {"full": 1.0, "no_passage": 0.0}
+
+
 def register(cls: type[Compressor]) -> type[Compressor]:
     name = getattr(cls, "name", None)
     if not name:
@@ -56,4 +60,4 @@ def get_compressor(name: str, **kwargs) -> Compressor:
     return _REGISTRY[name](**kwargs)
 
 
-__all__ = ["Compressor", "register", "available", "implemented", "get_compressor"]
+__all__ = ["Compressor", "FIXED_RATIOS", "register", "available", "implemented", "get_compressor"]

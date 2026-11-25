@@ -2,6 +2,7 @@
 
     python experiments/run_compress.py --method trunc_head --set pilot
     python experiments/run_compress.py --method full --set pilot          # ratio 1.0
+    python experiments/run_compress.py --method no_passage --set pilot    # ratio 0.0
 
 Writes results/compressed/<set>/<method>_r<ratio>.jsonl and a .meta.json next to it.
 """
@@ -13,7 +14,7 @@ import json
 import platform
 import sys
 
-from pcqa.compressors import available, get_compressor
+from pcqa.compressors import FIXED_RATIOS, available, get_compressor
 from pcqa.config import load_config, resolve
 from pcqa.data import load_question_ids, load_quality, select_questions
 from pcqa.io import compressed_path, validate_compressed, write_jsonl
@@ -48,7 +49,10 @@ def main() -> None:
     args = parser.parse_args()
 
     config = load_config(args.config)
-    ratios = [1.0] if args.method == "full" else (args.ratios or config["retention_ratios"])
+    if args.method in FIXED_RATIOS:
+        ratios = [FIXED_RATIOS[args.method]]
+    else:
+        ratios = args.ratios or config["retention_ratios"]
     include_options = config["query_includes_options"]
     results_dir = resolve(config["results_dir"])
 

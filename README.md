@@ -20,6 +20,7 @@ separately. The demo runs the same code as the experiments.
 | Method | Name | Owner | Status |
 |---|---|---|---|
 | Full article (no compression) | `full` | evaluation | done |
+| No passage (question and options only) | `no_passage` | evaluation | done |
 | Head / tail / head+tail truncation | `trunc_head`, `trunc_tail`, `trunc_headtail` | evaluation | done |
 | BM25 chunk selection | `bm25`, `bm25_fixed` | retrieval + demo | done |
 | Embedding chunk selection | `embedding`, `embedding_fixed` | retrieval + demo | written; not yet run with the real embedding model |
@@ -31,7 +32,8 @@ separately. The demo runs the same code as the experiments.
 `*_fixed` uses fixed-length chunks; the plain name uses sentence/paragraph-aligned
 chunks. Comparing the two is the chunking ablation.
 
-No results with a real answer model exist yet.
+Results so far are pilot runs only (50 train questions); see `results/`. The held-out
+evaluation on dev has not been run.
 
 ## Setup
 
@@ -78,6 +80,16 @@ Several methods, all ratios, baselines, and the summary with one command:
 python experiments/run_all.py --methods bm25 embedding --set pilot              # small set
 python experiments/run_all.py --methods bm25 embedding --set eval --workers 8   # all of dev
 ```
+
+Then compare the methods and draw the figures (no API calls):
+
+```bash
+python experiments/analyze.py --set eval
+```
+
+It writes `results/analysis/<set>_<model>_<prompt>/` with the summary, question-by-question
+comparisons with article-level confidence intervals, the routing upper bound, and two
+figures (accuracy against tokens kept, and against cost).
 
 `--workers` sends several questions at a time. Use `--workers 1` (the default) when you
 want latency numbers, because parallel calls can slow each other down.

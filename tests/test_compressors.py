@@ -4,7 +4,7 @@ from pcqa.compressors import available, get_compressor, implemented
 from pcqa.types import CompressionResult
 
 PLANNED = {
-    "full", "trunc_head", "trunc_tail", "trunc_headtail",
+    "full", "no_passage", "trunc_head", "trunc_tail", "trunc_headtail",
     "bm25", "bm25_fixed", "embedding", "embedding_fixed",
     "llmlingua2", "longllmlingua", "selective_context", "hybrid",
 }
@@ -29,7 +29,13 @@ def test_stubs_say_they_are_not_implemented(name, articles):
 
 # The contract below runs for every implemented method. When you finish a method it is
 # picked up here automatically.
-@pytest.mark.parametrize("name", implemented())
+def test_no_passage_gives_the_model_nothing(articles):
+    result = get_compressor("no_passage").compress(articles[0].text, "a question", 0.0)
+    assert result.text == "" and result.output_tokens == 0 and result.actual_ratio == 0.0
+    assert result.input_tokens > 0
+
+
+@pytest.mark.parametrize("name", [n for n in implemented() if n != "no_passage"])
 @pytest.mark.parametrize("ratio", RATIOS)
 def test_contract(name, ratio, articles, make_compressor):
     compressor = make_compressor(name)
