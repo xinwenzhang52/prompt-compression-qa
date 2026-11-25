@@ -91,6 +91,25 @@ It writes `results/analysis/<set>_<model>_<prompt>/` with the summary, question-
 comparisons with article-level confidence intervals, the routing upper bound, and two
 figures (accuracy against tokens kept, and against cost).
 
+Error analysis and example questions (no API calls; needs the compressed files, so run it
+on the machine that ran the experiments):
+
+```bash
+python experiments/find_cases.py --set eval --ratio 0.25
+```
+
+Clean latency numbers (one call at a time, no retries, methods interleaved):
+
+```bash
+python experiments/measure_latency.py --set eval --n 100
+```
+
+The no-passage floor with the stricter prompt `v3` (use `v3` for this baseline only):
+
+```bash
+python experiments/run_answer.py --method no_passage --set eval --model haiku --prompt v3 --workers 4
+```
+
 `--workers` sends several questions at a time. Use `--workers 1` (the default) when you
 want latency numbers, because parallel calls can slow each other down.
 
@@ -168,4 +187,9 @@ tests/               unit, integration, and demo smoke tests
 - The answer settings in `experiments/config.yaml` (thinking off, 16 output tokens) are a
   proposal. Agree on them as a team before the main evaluation, then keep them fixed.
 - The answer step uses parallel calls, not the Batch API (which is half the price).
+- Latencies recorded during parallel runs (`e2e s` in the summary of large runs) are
+  distorted by rate limits. Report latency from `measure_latency.py` instead.
+- With prompt `v2` the model still refused on 45% of the no-passage questions, so that
+  row (25.7%) is a lower bound, not the true floor. Prompt `v3` is meant to fix this.
+- The evidence chunk in `find_cases.py` is a BM25 guess, not an annotation.
 - `requirements.txt` is not pinned yet; pin the tested versions before the final submission.

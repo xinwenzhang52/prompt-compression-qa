@@ -8,6 +8,9 @@ v1: asks for a single letter. The model sometimes refuses when the passage lacks
 v2: forced choice. The model must always give a letter, and adds a question mark when
     the passage does not contain enough information ("B?"). This gives two numbers from
     one call: accuracy, and how often the model found the evidence missing.
+v3: like v2 but stricter, and it says so when there is no passage. Made for the
+    no-passage baseline, where v2 still got a refusal on almost half of the questions.
+    Use it for that baseline only; the main results use v2.
 """
 from __future__ import annotations
 
@@ -34,7 +37,21 @@ PROMPTS = {
             "information, give your best guess followed by a question mark."
         ),
     },
+    "v3": {
+        "system": (
+            "You answer multiple-choice questions. You must always reply with exactly one letter: "
+            "A, B, C, or D. A reply without a letter is invalid. If there is no passage, or the passage "
+            "does not help, choose the option that seems most plausible and put a question mark after "
+            "the letter, for example: B?"
+        ),
+        "instruction": (
+            "Reply with one letter (A, B, C, or D). If you cannot tell, give your best guess followed "
+            "by a question mark. Do not write anything else."
+        ),
+    },
 }
+
+NO_PASSAGE_NOTE = "(No passage is provided for this question.)"
 
 USER_TEMPLATE = """Passage:
 {context}
@@ -60,6 +77,8 @@ def format_options(question: Question) -> str:
 
 
 def build_prompt(context: str, question: Question, version: str = PROMPT_VERSION) -> str:
+    if version == "v3" and not context.strip():
+        context = NO_PASSAGE_NOTE
     return USER_TEMPLATE.format(
         context=context,
         question=question.text,

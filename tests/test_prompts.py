@@ -58,7 +58,12 @@ def test_forced_choice_replies(reply, letter, unsure):
 
 def test_prompt_versions(articles):
     question = articles[0].questions[0]
-    assert set(PROMPTS) == {"v1", "v2"}
+    assert set(PROMPTS) == {"v1", "v2", "v3"}
+    # v3 is the strict version for the no-passage baseline: it says when there is no passage.
+    assert "No passage is provided" in build_prompt("", question, "v3")
+    assert "No passage is provided" not in build_prompt("", question, "v2")
+    assert "No passage is provided" not in build_prompt("Some text.", question, "v3")
+    assert "invalid" in system_prompt("v3")
     assert "question mark" in system_prompt("v2") and "question mark" not in system_prompt("v1")
     assert "question mark" in build_prompt("P", question, "v2")
     assert build_prompt("P", question, "v1").endswith("Answer with a single letter (A, B, C, or D).")

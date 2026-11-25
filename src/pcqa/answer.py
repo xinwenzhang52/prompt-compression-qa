@@ -122,10 +122,16 @@ class AnthropicAnswerer:
         )
 
 
-def make_answerer(model_key: str, config: dict) -> Answerer:
-    """Build the answerer for a model key from the config (for example "haiku") or "mock"."""
+def make_answerer(
+    model_key: str, config: dict, prompt_version: str | None = None, max_retries: int | None = None
+) -> Answerer:
+    """Build the answerer for a model key from the config (for example "haiku") or "mock".
+
+    `prompt_version` overrides answer.prompt_version from the config. `max_retries=0`
+    turns off the SDK's automatic retries, which is what a latency measurement needs.
+    """
     answer_cfg = config["answer"]
-    prompt_version = answer_cfg.get("prompt_version", PROMPT_VERSION)
+    prompt_version = prompt_version or answer_cfg.get("prompt_version", PROMPT_VERSION)
     if model_key == "mock":
         return MockAnswerer(prompt_version)
     if model_key not in answer_cfg["models"]:
@@ -140,4 +146,5 @@ def make_answerer(model_key: str, config: dict) -> Answerer:
         prompt_version=prompt_version,
         input_usd_per_mtok=model.get("input_usd_per_mtok"),
         output_usd_per_mtok=model.get("output_usd_per_mtok"),
+        **({} if max_retries is None else {"max_retries": max_retries}),
     )

@@ -122,3 +122,45 @@ def test_analyze_writes_tables_and_a_figure(config_path, tmp_path, monkeypatch, 
     pytest.importorskip("matplotlib")
     assert (folder / "accuracy_vs_retention.png").stat().st_size > 10_000
     assert not (folder / "accuracy_vs_cost.png").exists()  # the mock model has no cost
+
+
+def test_find_cases_reports_evidence_and_writes_examples(config_path, tmp_path, monkeypatch, capsys):
+    run("run_all.py", "--methods", "bm25", "--ratios", "0.25", "--model", "mock", monkeypatch=monkeypatch, config=config_path)
+    capsys.readouterr()
+    assert run("find_cases.py", "--set", "pilot", "--model", "mock", "--ratio", "0.25",
+               monkeypatch=monkeypatch, config=config_path) == 0
+    out = capsys.readouterr().out
+    folder = tmp_path / "results/analysis/pilot_mock_v2"
+    table = (folder / "evidence.csv").read_text().splitlines()
+    assert table[0].startswith("method,target_ratio,n,share_kept") and len(table) == 3  # bm25 and trunc_head
+    shares = [float(x) for x in table[1].split(",")[3:9:2]]
+    assert abs(sum(shares) - 1.0) < 1e-9  # kept + partial + dropped cover every question
+    assert "Evidence chunk in the compressed text" in out and "not an annotation" in out
+    cases = (folder / "cases_r0.25.md").read_text()
+    assert cases.startswith("# Example questions: bm25 at 25% retention") and cases.count("\n## ") == 4
+
+
+def test_measure_latency_interleaves_and_resumes(config_path, tmp_path, monkeypatch, capsys):
+    run("run_all.py", "--methods", "bm25", "--ratios", "0.5", "--model", "mock", monkeypatch=monkeypatch, config=config_path)
+    capsys.readouterr()
+    assert run("measure_latency.py", "--set", "pilot", "--n", "6", "--model", "mock",
+               monkeypatch=monkeypatch, config=config_path) == 0
+    out = capsys.readouterr().out
+    records = lines(tmp_path / "results/latency/pilot_mock_v2.jsonl")
+    assert len(records) == 6 * 4  # 6 questions x (full, no_passage, trunc_head, bm25)
+    assert len({r["question_id"] for r in records}) == 6
+    assert "e2e - full" in out and "no retries" in out
+    summary = (tmp_path / "results/latency/pilot_mock_v2_summary.csv").read_text().splitlines()
+    assert len(summary) == 5
+    run("measure_latency.py", "--set", "pilot", "--n", "6", "--model", "mock", monkeypatch=monkeypatch, config=config_path)
+    assert len(lines(tmp_path / "results/latency/pilot_mock_v2.jsonl")) == 24  # nothing measured twice
+
+
+def test_prompt_override_writes_to_its_own_folder(config_path, tmp_path, monkeypatch):
+    run("run_compress.py", "--method", "no_passage", monkeypatch=monkeypatch, config=config_path)
+    assert run("run_answer.py", "--method", "no_passage", "--model", "mock", "--prompt", "v3",
+               monkeypatch=monkeypatch, config=config_path) == 0
+    answers = lines(tmp_path / "results/answers/pilot/mock_v3/no_passage_r0.00.jsonl")
+    assert len(answers) == 15 and {a["prompt_version"] for a in answers} == {"v3"}
+    meta = json.loads((tmp_path / "results/answers/pilot/mock_v3/no_passage_r0.00.meta.json").read_text())
+    assert meta["prompt_version"] == "v3" and meta["answer_settings"] == {}

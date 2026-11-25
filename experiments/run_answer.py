@@ -38,6 +38,7 @@ def main() -> None:
     parser.add_argument("--ratios", type=float, nargs="+", help="default: retention_ratios from the config")
     parser.add_argument("--limit", type=int, help="only the first N questions (for quick checks)")
     parser.add_argument("--workers", type=int, help="questions sent at a time (default: answer.workers in the config, or 1)")
+    parser.add_argument("--prompt", help="prompt version (default: answer.prompt_version in the config)")
     parser.add_argument("--config")
     args = parser.parse_args()
 
@@ -54,7 +55,7 @@ def main() -> None:
     questions = {
         q.question_id: q for a in load_quality(spec["split"], resolve(config["data_dir"])) for q in a.questions
     }
-    answerer = make_answerer(args.model, config)
+    answerer = make_answerer(args.model, config, prompt_version=args.prompt)
 
     for ratio in ratios:
         source = compressed_path(results_dir, args.question_set, args.method, ratio)
@@ -99,6 +100,7 @@ def main() -> None:
             )
         if n_new:
             settings = {k: v for k, v in config["answer"].items() if k != "models"}
+            settings["prompt_version"] = answerer.prompt_version
             meta = {
                 "method": args.method,
                 "target_ratio": ratio,
