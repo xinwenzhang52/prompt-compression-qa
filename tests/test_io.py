@@ -58,5 +58,16 @@ def test_file_names():
     assert run_name("bm25", 0.5) == "bm25_r0.50"
     assert compressed_path("results", "pilot", "bm25", 0.25).as_posix() == "results/compressed/pilot/bm25_r0.25.jsonl"
     assert (
-        answers_path("results", "eval", "haiku", "full", 1.0).as_posix() == "results/answers/eval/haiku/full_r1.00.jsonl"
+        answers_path("results", "eval", "haiku", "v2", "full", 1.0).as_posix()
+        == "results/answers/eval/haiku_v2/full_r1.00.jsonl"
     )
+
+
+def test_unsure_is_optional_but_typed():
+    from pcqa.answer import MockAnswerer
+    from pcqa.io import ANSWER_FIELDS
+
+    base = {k: None for k in ANSWER_FIELDS}
+    with pytest.raises(ValueError, match="unsure"):
+        validate_answer({**base, "unsure": "yes"})
+    assert MockAnswerer().prompt_version == "v2"

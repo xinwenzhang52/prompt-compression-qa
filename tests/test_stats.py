@@ -6,6 +6,7 @@ from pcqa.stats import accuracy, bootstrap_ci, summarize
 def rec(article, correct, hard=False, cost=0.001, model="m", method="x", ratio=0.5):
     return {
         "article_id": article, "correct": correct, "is_hard": hard, "model": model, "method": method,
+        "prompt_version": "v2",
         "target_ratio": ratio, "input_tokens": 1000, "output_tokens": 500, "compress_time_s": 0.2,
         "aux_cost_usd": 0.0, "api_input_tokens": 520, "answer_latency_s": 1.0, "answer_cost_usd": cost,
         "predicted": "A",
@@ -44,3 +45,15 @@ def test_summarize_groups_and_reports_end_to_end_numbers():
 def test_cost_is_missing_if_any_record_has_no_cost():
     rows = summarize([rec("a", True), rec("b", False, cost=None)], n_resamples=50)
     assert rows[0]["mean_total_cost_usd"] is None
+
+
+def test_unsure_rate_is_reported_only_when_recorded():
+    with_flag = [{**rec("a", True), "unsure": True}, {**rec("b", False), "unsure": False}]
+    assert summarize(with_flag, n_resamples=50)[0]["unsure_rate"] == 0.5
+    assert summarize([rec("a", True)], n_resamples=50)[0]["unsure_rate"] is None  # older files
+
+
+def test_prompt_versions_are_summarized_separately():
+    old = {**rec("a", True), "prompt_version": "v1"}
+    rows = summarize([old, rec("a", False)], n_resamples=50)
+    assert [(r["prompt_version"], r["accuracy"]) for r in rows] == [("v1", 1.0), ("v2", 0.0)]

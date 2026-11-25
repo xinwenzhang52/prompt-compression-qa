@@ -1,6 +1,13 @@
-"""The answer prompt. It is the same for every method and every model.
+"""The answer prompts. One version is used for every method and every model in a run.
 
-Change PROMPT_VERSION whenever the wording changes; it is stored in every answer record.
+The version is stored in every answer record and in the answers folder name, so
+results from different prompt versions are never mixed.
+
+v1: asks for a single letter. The model sometimes refuses when the passage lacks the
+    evidence; a refusal counts as wrong.
+v2: forced choice. The model must always give a letter, and adds a question mark when
+    the passage does not contain enough information ("B?"). This gives two numbers from
+    one call: accuracy, and how often the model found the evidence missing.
 """
 from __future__ import annotations
 
@@ -8,9 +15,26 @@ import re
 
 from pcqa.types import LETTERS, Question
 
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"  # the default; override with answer.prompt_version in the config
 
-SYSTEM = "You answer multiple-choice questions about a passage. Reply with a single letter: A, B, C, or D."
+PROMPTS = {
+    "v1": {
+        "system": "You answer multiple-choice questions about a passage. Reply with a single letter: A, B, C, or D.",
+        "instruction": "Answer with a single letter (A, B, C, or D).",
+    },
+    "v2": {
+        "system": (
+            "You answer multiple-choice questions about a passage. Always reply with exactly one letter: "
+            "A, B, C, or D. Never refuse and never explain. If the passage does not contain enough "
+            "information to be sure, give your best guess and put a question mark after the letter, "
+            "for example: B?"
+        ),
+        "instruction": (
+            "Answer with a single letter (A, B, C, or D). If the passage does not give enough "
+            "information, give your best guess followed by a question mark."
+        ),
+    },
+}
 
 USER_TEMPLATE = """Passage:
 {context}
@@ -18,15 +42,30 @@ USER_TEMPLATE = """Passage:
 Question: {question}
 {options}
 
-Answer with a single letter (A, B, C, or D)."""
+{instruction}"""
+
+
+def _prompt(version: str) -> dict:
+    if version not in PROMPTS:
+        raise KeyError(f"unknown prompt version {version!r}; choose from {sorted(PROMPTS)}")
+    return PROMPTS[version]
+
+
+def system_prompt(version: str = PROMPT_VERSION) -> str:
+    return _prompt(version)["system"]
 
 
 def format_options(question: Question) -> str:
     return "\n".join(f"{letter}. {option}" for letter, option in zip(LETTERS, question.options))
 
 
-def build_prompt(context: str, question: Question) -> str:
-    return USER_TEMPLATE.format(context=context, question=question.text, options=format_options(question))
+def build_prompt(context: str, question: Question, version: str = PROMPT_VERSION) -> str:
+    return USER_TEMPLATE.format(
+        context=context,
+        question=question.text,
+        options=format_options(question),
+        instruction=_prompt(version)["instruction"],
+    )
 
 
 def build_query(question: Question, include_options: bool) -> str:
@@ -36,9 +75,9 @@ def build_query(question: Question, include_options: bool) -> str:
     return question.text
 
 
-_BARE = re.compile(r"^\(?([A-D])\)?[.:)]?$")
+_BARE = re.compile(r"^\(?([A-D])\)?\s?\??[.:)]?$")
 _PHRASE = re.compile(r"answer\s*(?:is|:)?\s*\(?([A-D])\b", re.IGNORECASE)
-_LEADING = re.compile(r"^\(?([A-D])[.:)]")
+_LEADING = re.compile(r"^\(?([A-D])(?:[.:)]|\)?\s?\?(?:\s|$))")
 
 
 def parse_answer(reply: str) -> str | None:
@@ -49,3 +88,11 @@ def parse_answer(reply: str) -> str | None:
         if match:
             return match.group(1).upper()
     return None
+
+
+def parse_unsure(reply: str) -> bool:
+    """True if the reply gives a letter followed by a question mark ("B?", "(B)?")."""
+    letter = parse_answer(reply)
+    if letter is None:
+        return False
+    return re.search(rf"(?<![A-Za-z]){letter}\)?\s?\?", reply, re.IGNORECASE) is not None

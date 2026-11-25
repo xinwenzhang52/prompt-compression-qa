@@ -92,6 +92,8 @@ if run:
 
     predicted = answer["predicted"] or "no clear answer"
     verdict = "correct" if answer["correct"] else "wrong"
+    if answer.get("unsure"):
+        verdict += "; the model marked it as a guess because the passage lacked the evidence"
     st.markdown(f"**Model answer:** {predicted} ({verdict}; the right answer is {answer['gold']})")
 
     cols = st.columns(4)

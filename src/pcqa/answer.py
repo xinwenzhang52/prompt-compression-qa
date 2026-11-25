@@ -5,12 +5,13 @@ import hashlib
 import time
 from typing import Protocol
 
-from pcqa.prompts import SYSTEM, build_prompt, parse_answer
+from pcqa.prompts import PROMPT_VERSION, build_prompt, parse_answer, parse_unsure, system_prompt
 from pcqa.types import LETTERS, AnswerOutput, Question
 
 
 class Answerer(Protocol):
     model_id: str
+    prompt_version: str
 
     def answer(self, context: str, question: Question) -> AnswerOutput: ...
 
@@ -23,6 +24,9 @@ class MockAnswerer:
     """
 
     model_id = "mock"
+
+    def __init__(self, prompt_version: str = PROMPT_VERSION):
+        self.prompt_version = prompt_version
 
     def answer(self, context: str, question: Question) -> AnswerOutput:
         digest = hashlib.sha256(question.question_id.encode("utf-8")).digest()
@@ -59,20 +63,25 @@ class AnthropicAnswerer:
         effort: str | None = None,
         input_usd_per_mtok: float | None = None,
         output_usd_per_mtok: float | None = None,
+        prompt_version: str = PROMPT_VERSION,
+        max_retries: int = 5,
         client=None,
     ):
+        system_prompt(prompt_version)  # fail early on an unknown version
         if thinking not in (None, "disabled", "adaptive"):
             raise ValueError(f"thinking must be 'disabled', 'adaptive', or None, got {thinking!r}")
         if client is None:
             import anthropic
 
-            client = anthropic.Anthropic()  # reads ANTHROPIC_API_KEY
+            # Reads ANTHROPIC_API_KEY. Retries rate-limit and server errors with backoff.
+            client = anthropic.Anthropic(max_retries=max_retries)
         self.client = client
         self.model_id = model_id
         self.max_tokens = max_tokens
         self.temperature = temperature
         self.thinking = thinking
         self.effort = effort
+        self.prompt_version = prompt_version
         self.input_usd_per_mtok = input_usd_per_mtok
         self.output_usd_per_mtok = output_usd_per_mtok
 
@@ -85,8 +94,8 @@ class AnthropicAnswerer:
         request = dict(
             model=self.model_id,
             max_tokens=self.max_tokens,
-            system=SYSTEM,
-            messages=[{"role": "user", "content": build_prompt(context, question)}],
+            system=system_prompt(self.prompt_version),
+            messages=[{"role": "user", "content": build_prompt(context, question, self.prompt_version)}],
         )
         if self.temperature is not None:
             request["temperature"] = self.temperature
@@ -109,14 +118,16 @@ class AnthropicAnswerer:
             api_output_tokens=output_tokens,
             latency_s=latency,
             cost_usd=self._cost(input_tokens, output_tokens),
+            unsure=parse_unsure(reply),
         )
 
 
 def make_answerer(model_key: str, config: dict) -> Answerer:
     """Build the answerer for a model key from the config (for example "haiku") or "mock"."""
-    if model_key == "mock":
-        return MockAnswerer()
     answer_cfg = config["answer"]
+    prompt_version = answer_cfg.get("prompt_version", PROMPT_VERSION)
+    if model_key == "mock":
+        return MockAnswerer(prompt_version)
     if model_key not in answer_cfg["models"]:
         raise KeyError(f"unknown model {model_key!r}; choose from {sorted(answer_cfg['models'])} or 'mock'")
     model = answer_cfg["models"][model_key]
@@ -126,6 +137,7 @@ def make_answerer(model_key: str, config: dict) -> Answerer:
         temperature=answer_cfg.get("temperature"),
         thinking=answer_cfg.get("thinking"),
         effort=answer_cfg.get("effort"),
+        prompt_version=prompt_version,
         input_usd_per_mtok=model.get("input_usd_per_mtok"),
         output_usd_per_mtok=model.get("output_usd_per_mtok"),
     )

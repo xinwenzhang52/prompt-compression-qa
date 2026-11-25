@@ -4,7 +4,7 @@ from __future__ import annotations
 from pcqa import SCHEMA_VERSION
 from pcqa.answer import Answerer
 from pcqa.compressors.base import Compressor
-from pcqa.prompts import PROMPT_VERSION, build_query
+from pcqa.prompts import build_query
 from pcqa.types import Article, CompressionResult, Question
 
 
@@ -59,7 +59,7 @@ def answer_question(answerer: Answerer, question: Question, compressed: dict) ->
         "method": compressed["method"],
         "target_ratio": compressed["target_ratio"],
         "model": answerer.model_id,
-        "prompt_version": PROMPT_VERSION,
+        "prompt_version": answerer.prompt_version,
         "predicted": out.predicted,
         "gold": question.gold,
         "correct": out.predicted == question.gold,
@@ -73,4 +73,5 @@ def answer_question(answerer: Answerer, question: Question, compressed: dict) ->
         "answer_latency_s": out.latency_s,
         "answer_cost_usd": out.cost_usd,
         "raw_response": out.raw_response,
+        "unsure": out.unsure,
     }

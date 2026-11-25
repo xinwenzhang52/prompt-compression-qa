@@ -38,6 +38,7 @@ def main() -> None:
     parser.add_argument("--ratios", type=float, nargs="+", help="default: retention_ratios from the config")
     parser.add_argument("--set", dest="question_set", default="pilot")
     parser.add_argument("--model", default="haiku", help="a model key from the config, or 'mock'")
+    parser.add_argument("--workers", type=int, help="questions sent to the answer model at a time")
     parser.add_argument("--config")
     args = parser.parse_args()
 
@@ -58,7 +59,8 @@ def main() -> None:
             ratio_args = [] if method == "full" else ["--ratios", str(ratio)]
             run("run_compress.py", "--method", method, *ratio_args, *common)
         ratio_args = [] if method == "full" else ["--ratios", str(ratio)]
-        run("run_answer.py", "--method", method, *ratio_args, "--model", args.model, *common)
+        worker_args = ["--workers", str(args.workers)] if args.workers else []
+        run("run_answer.py", "--method", method, *ratio_args, "--model", args.model, *worker_args, *common)
 
     step("full", 1.0)
     for ratio in ratios:

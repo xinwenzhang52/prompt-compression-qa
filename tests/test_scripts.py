@@ -1,0 +1,100 @@
+"""The experiment scripts, run end to end on synthetic data with the mock model."""
+import json
+import runpy
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "experiments"
+
+
+@pytest.fixture
+def config_path(tmp_path, quality_dir):
+    config = {
+        "data_dir": str(quality_dir),
+        "results_dir": str(tmp_path / "results"),
+        "tokenizer": "regex",
+        "retention_ratios": [0.25, 0.5],
+        "query_includes_options": False,
+        "question_sets": {"pilot": {"split": "train", "question_ids": None}},
+        "answer": {"prompt_version": "v2", "workers": 1, "max_tokens": 16, "models": {}},
+        "bootstrap": {"n_resamples": 100, "seed": 0},
+    }
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(config))
+    return path
+
+
+def run(script, *args, monkeypatch, config):
+    monkeypatch.setattr(sys, "argv", [script, *args, "--config", str(config)])
+    try:
+        runpy.run_path(str(SCRIPTS / script), run_name="__main__")
+    except SystemExit as stop:
+        return stop.code
+    return 0
+
+
+def lines(path):
+    return [json.loads(line) for line in Path(path).read_text().splitlines()]
+
+
+def test_compress_answer_evaluate(config_path, tmp_path, monkeypatch, capsys):
+    results = tmp_path / "results"
+    assert run("run_compress.py", "--method", "bm25", monkeypatch=monkeypatch, config=config_path) == 0
+    assert run("run_answer.py", "--method", "bm25", "--model", "mock", "--workers", "4",
+               monkeypatch=monkeypatch, config=config_path) == 0
+    answers = lines(results / "answers/pilot/mock_v2/bm25_r0.25.jsonl")
+    assert len(answers) == 15 and len({a["question_id"] for a in answers}) == 15  # every question once
+    meta = json.loads((results / "answers/pilot/mock_v2/bm25_r0.25.meta.json").read_text())
+    assert meta["workers"] == 4 and meta["prompt_version"] == "v2"
+
+    # A second run adds nothing.
+    capsys.readouterr()
+    run("run_answer.py", "--method", "bm25", "--model", "mock", monkeypatch=monkeypatch, config=config_path)
+    assert "0 new answers" in capsys.readouterr().out
+    assert len(lines(results / "answers/pilot/mock_v2/bm25_r0.25.jsonl")) == 15
+
+    assert run("evaluate.py", monkeypatch=monkeypatch, config=config_path) == 0
+    out = capsys.readouterr().out
+    assert "bm25" in out and "v2" in out
+    assert (results / "summary_pilot.csv").read_text().count("\n") == 3  # header + two ratios
+
+
+def test_failed_calls_are_reported_and_retried_on_the_next_run(config_path, tmp_path, monkeypatch, capsys):
+    from pcqa.answer import MockAnswerer
+
+    run("run_compress.py", "--method", "trunc_head", "--ratios", "0.5", monkeypatch=monkeypatch, config=config_path)
+    real = MockAnswerer.answer
+
+    def flaky(self, context, question):
+        if question.question_id.endswith("_2"):
+            raise RuntimeError("rate limited")
+        return real(self, context, question)
+
+    monkeypatch.setattr(MockAnswerer, "answer", flaky)
+    capsys.readouterr()
+    code = run("run_answer.py", "--method", "trunc_head", "--ratios", "0.5", "--model", "mock", "--workers", "3",
+               monkeypatch=monkeypatch, config=config_path)
+    out = capsys.readouterr().out
+    path = tmp_path / "results/answers/pilot/mock_v2/trunc_head_r0.50.jsonl"
+    assert code == 0 and "calls failed" in out and "rate limited" in out
+    assert len(lines(path)) == 9  # 15 questions, 6 of them end in _2
+
+    monkeypatch.setattr(MockAnswerer, "answer", real)
+    run("run_answer.py", "--method", "trunc_head", "--ratios", "0.5", "--model", "mock",
+        monkeypatch=monkeypatch, config=config_path)
+    assert len(lines(path)) == 15
+
+
+def test_tagged_tuning_runs_do_not_overwrite_each_other(config_path, tmp_path, monkeypatch):
+    for size in ("16", "32"):
+        assert run("run_compress.py", "--method", "bm25", "--ratios", "0.5", "--param", f"chunk_tokens={size}",
+                   "--tag", f"c{size}", monkeypatch=monkeypatch, config=config_path) == 0
+    small = lines(tmp_path / "results/compressed/pilot/bm25-c16_r0.50.jsonl")
+    large = lines(tmp_path / "results/compressed/pilot/bm25-c32_r0.50.jsonl")
+    assert small[0]["method"] == "bm25-c16" and small[0]["meta"]["chunk_tokens"] == 16
+    assert large[0]["method"] == "bm25-c32" and large[0]["meta"]["chunk_tokens"] == 32
+    assert run("run_answer.py", "--method", "bm25-c16", "--ratios", "0.5", "--model", "mock",
+               monkeypatch=monkeypatch, config=config_path) == 0

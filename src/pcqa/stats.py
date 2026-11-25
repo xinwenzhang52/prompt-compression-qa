@@ -43,12 +43,12 @@ def _mean(values: list) -> float | None:
 
 
 def summarize(records: Iterable[dict], n_resamples: int = 2000, seed: int = 0) -> list[dict]:
-    """One row per (model, method, target_ratio)."""
+    """One row per (model, prompt_version, method, target_ratio)."""
     groups: dict[tuple, list[dict]] = defaultdict(list)
     for r in records:
-        groups[(r["model"], r["method"], r["target_ratio"])].append(r)
+        groups[(r["model"], r["prompt_version"], r["method"], r["target_ratio"])].append(r)
     rows = []
-    for (model, method, ratio), rs in sorted(groups.items()):
+    for (model, prompt_version, method, ratio), rs in sorted(groups.items()):
         lo, hi = bootstrap_ci(rs, n_resamples=n_resamples, seed=seed)
         hard = [r for r in rs if r["is_hard"]]
         easy = [r for r in rs if not r["is_hard"]]
@@ -56,6 +56,7 @@ def summarize(records: Iterable[dict], n_resamples: int = 2000, seed: int = 0) -
         rows.append(
             {
                 "model": model,
+                "prompt_version": prompt_version,
                 "method": method,
                 "target_ratio": ratio,
                 "n_questions": len(rs),
@@ -76,7 +77,12 @@ def summarize(records: Iterable[dict], n_resamples: int = 2000, seed: int = 0) -
                 "mean_total_cost_usd": (
                     None if answer_cost is None else answer_cost + float(np.mean([r["aux_cost_usd"] for r in rs]))
                 ),
+                # Replies with no letter at all (refusals). Counted as wrong.
                 "unparsed_rate": float(np.mean([r["predicted"] is None for r in rs])),
+                # Prompt v2: answers marked "?" (the passage lacked the evidence). None for older files.
+                "unsure_rate": (
+                    float(np.mean([r["unsure"] for r in rs])) if all("unsure" in r for r in rs) else None
+                ),
             }
         )
     return rows

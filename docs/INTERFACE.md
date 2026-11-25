@@ -97,7 +97,8 @@ Each file has a `.meta.json` next to it with the setup time, platform, and setti
 ## 4. Answer record
 
 One line per question x method x target ratio x model, in
-`results/answers/<set>/<model>/<method>_r<ratio>.jsonl`.
+`results/answers/<set>/<model>_<prompt version>/<method>_r<ratio>.jsonl`
+(for example `results/answers/eval/haiku_v2/bm25_r0.50.jsonl`).
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -113,6 +114,7 @@ One line per question x method x target ratio x model, in
 | `answer_latency_s` | float | wall-clock time of the API call |
 | `answer_cost_usd` | float or null | null until prices are set in the config |
 | `raw_response` | str | the model's reply |
+| `unsure` | bool | prompt v2: the answer was marked with `?`. Absent in older files |
 
 End-to-end latency is `compress_time_s + answer_latency_s`. Total cost is
 `aux_cost_usd + answer_cost_usd`.

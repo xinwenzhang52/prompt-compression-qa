@@ -61,6 +61,10 @@ ANSWER_FIELDS: dict[str, Any] = {
 }
 
 
+# Present in records written since prompt v2; older answer files do not have it.
+OPTIONAL_ANSWER_FIELDS: dict[str, Any] = {"unsure": bool}
+
+
 def _validate(record: dict, fields: dict[str, Any], kind: str) -> dict:
     missing = [k for k in fields if k not in record]
     if missing:
@@ -82,6 +86,9 @@ def validate_compressed(record: dict) -> dict:
 
 
 def validate_answer(record: dict) -> dict:
+    for key, expected in OPTIONAL_ANSWER_FIELDS.items():
+        if key in record and not isinstance(record[key], expected):
+            raise ValueError(f"answer record field {key!r} has type {type(record[key]).__name__}")
     return _validate(record, ANSWER_FIELDS, "answer")
 
 
@@ -112,5 +119,9 @@ def compressed_path(results_dir: str | Path, question_set: str, method: str, tar
     return Path(results_dir) / "compressed" / question_set / f"{run_name(method, target_ratio)}.jsonl"
 
 
-def answers_path(results_dir: str | Path, question_set: str, model_key: str, method: str, target_ratio: float) -> Path:
-    return Path(results_dir) / "answers" / question_set / model_key / f"{run_name(method, target_ratio)}.jsonl"
+def answers_path(
+    results_dir: str | Path, question_set: str, model_key: str, prompt_version: str, method: str, target_ratio: float
+) -> Path:
+    """Answers live in a folder named after the model and the prompt version, e.g. haiku_v2."""
+    folder = f"{model_key}_{prompt_version}"
+    return Path(results_dir) / "answers" / question_set / folder / f"{run_name(method, target_ratio)}.jsonl"

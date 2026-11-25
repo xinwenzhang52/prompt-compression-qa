@@ -71,6 +71,23 @@ python experiments/run_answer.py   --method bm25 --set pilot --ratios 0.25 --mod
 ```
 
 `run_answer.py` can be re-run safely; it skips questions that already have an answer.
+
+Several methods, all ratios, baselines, and the summary with one command:
+
+```bash
+python experiments/run_all.py --methods bm25 embedding --set pilot              # small set
+python experiments/run_all.py --methods bm25 embedding --set eval --workers 8   # all of dev
+```
+
+`--workers` sends several questions at a time. Use `--workers 1` (the default) when you
+want latency numbers, because parallel calls can slow each other down.
+
+Trying another setting without overwriting earlier runs:
+
+```bash
+python experiments/run_compress.py --method bm25 --set tune --ratios 0.25 --param chunk_tokens=64 --tag c64
+python experiments/run_answer.py   --method bm25-c64 --set tune --ratios 0.25 --model haiku --workers 8
+```
 Rows with model `mock` are pipeline checks, not results.
 
 ## Run the demo
@@ -86,11 +103,22 @@ Pick a question, a method, and how many tokens to keep, then press **Run**. With
 
 | Set | Split | Questions | Use |
 |---|---|---|---|
-| `pilot` | train | 50 (10 articles x 5, 25 hard) | pipeline checks, cost estimates, tuning |
-| `eval` | dev | all 2,086 until a fixed list is chosen | held-out evaluation only |
+| `pilot` | train | 50 (10 articles) | pipeline checks, quick looks |
+| `tune` | train | 422 (25 articles, none from the pilot) | chunk size, prompt, and other choices |
+| `eval` | dev | 2,086 (all 115 articles) | held-out evaluation; run once, with final settings |
+| `eval_core` | dev | 720 (40 articles) | methods too slow for all of dev; every method is compared here |
 
-Nothing is tuned on `eval`. The pilot list is in `data/pilot_question_ids.json` and can
-be rebuilt with `python experiments/make_pilot.py` (seed 7).
+Nothing is tuned on dev. The lists are in `data/` and can be rebuilt with
+`experiments/make_pilot.py` and `experiments/make_question_set.py` (the seeds are stored
+in each file).
+
+## Answer prompt
+
+The default prompt (`v2`) is forced choice: the model must always give a letter, and adds
+a question mark when the passage lacks the evidence (`B?`). One call then gives accuracy
+and the share of answers marked unsure. Prompt `v1` let the model refuse; a refusal
+counted as wrong, which hurt truncation most. Answers are stored per prompt version
+(`results/answers/<set>/haiku_v2/`), so the two are never mixed.
 
 ## Layout
 
@@ -117,8 +145,9 @@ tests/               unit, integration, and demo smoke tests
 
 ## Known gaps
 
-- The answer path has been run only with the mock model and a fake API client, not
-  with the real API.
+- Prompt `v2` has been tested with a fake API client only. Check it on the pilot before
+  a large run: the unsure rate for truncation at 25% should be near the refusal rate
+  seen with `v1` (13 of 50).
 - The embedding methods run with the real model (`sentence-transformers/all-MiniLM-L6-v2`,
   downloaded on first use). The unit tests use a small fake encoder instead.
 - Retrieval methods keep whole chunks, so they use a little less than the budget
@@ -126,5 +155,5 @@ tests/               unit, integration, and demo smoke tests
 - The chunk size (128 tokens) is a default, not a tuned value. Tune it on the pilot set only.
 - The answer settings in `experiments/config.yaml` (thinking off, 16 output tokens) are a
   proposal. Agree on them as a team before the main evaluation, then keep them fixed.
-- Batch processing for the answer step is not implemented.
+- The answer step uses parallel calls, not the Batch API (which is half the price).
 - `requirements.txt` is not pinned yet; pin the tested versions before the final submission.

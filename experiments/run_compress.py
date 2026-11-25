@@ -36,6 +36,14 @@ def main() -> None:
     parser.add_argument("--ratios", type=float, nargs="+", help="default: retention_ratios from the config")
     parser.add_argument("--limit", type=int, help="only the first N questions (for quick checks)")
     parser.add_argument("--overwrite", action="store_true")
+    parser.add_argument(
+        "--param", action="append", default=[], metavar="KEY=VALUE",
+        help="a setting for the method, e.g. --param chunk_tokens=64 (repeatable; overrides the config)",
+    )
+    parser.add_argument(
+        "--tag", help="suffix for the method name in records and file names, e.g. --tag c64 gives bm25-c64 "
+        "(use it with --param so tuning runs do not overwrite each other)",
+    )
     parser.add_argument("--config")
     args = parser.parse_args()
 
@@ -44,7 +52,8 @@ def main() -> None:
     include_options = config["query_includes_options"]
     results_dir = resolve(config["results_dir"])
 
-    paths = {r: compressed_path(results_dir, args.question_set, args.method, r) for r in ratios}
+    label = f"{args.method}-{args.tag}" if args.tag else args.method
+    paths = {r: compressed_path(results_dir, args.question_set, label, r) for r in ratios}
     existing = [p for p in paths.values() if p.exists()]
     if existing and not args.overwrite:
         sys.exit(f"refusing to overwrite {existing[0]} (use --overwrite)")
@@ -54,7 +63,10 @@ def main() -> None:
         pairs = pairs[: args.limit]
 
     # Optional per-method settings, e.g. method_params: {bm25: {chunk_tokens: 96}} in the config.
-    params = (config.get("method_params") or {}).get(args.method, {})
+    params = dict((config.get("method_params") or {}).get(args.method, {}))
+    for item in args.param:
+        key, _, value = item.partition("=")
+        params[key] = json.loads(value) if value.replace(".", "", 1).isdigit() else value
     compressor = get_compressor(args.method, tokenizer=get_tokenizer(config["tokenizer"]), **params)
     compressor.ensure_setup()
 
@@ -71,6 +83,7 @@ def main() -> None:
             else:
                 result = per_article[article.article_id] = compressor.compress(article.text, query, ratio)
             record = make_compressed_record(compressor, question, ratio, query, result)
+            record["method"] = label
             if reused:
                 # Same text and same measured time as the first question of this article.
                 record["meta"] = {**record["meta"], "reused_article_result": True}
@@ -78,7 +91,8 @@ def main() -> None:
 
         write_jsonl(path, records)
         meta = {
-            "method": args.method,
+            "method": label,
+            "base_method": args.method,
             "target_ratio": ratio,
             "question_set": args.question_set,
             "n_records": len(records),

@@ -33,6 +33,7 @@ def test_end_to_end_with_mock_answerer(articles):
             answers.append(validate_answer(answer_question(answerer, question, compressed)))
     assert len(answers) == 15
     assert {a["model"] for a in answers} == {"mock"}
+    assert {a["prompt_version"] for a in answers} == {"v2"} and not any(a["unsure"] for a in answers)
     assert all(a["correct"] == (a["predicted"] == a["gold"]) for a in answers)
     rows = summarize(answers, n_resamples=100)
     assert rows[0]["n_questions"] == 15 and rows[0]["mean_total_cost_usd"] is None
@@ -49,7 +50,8 @@ def test_anthropic_answerer_request_and_cost(articles):
     assert "temperature" not in request  # not sent unless configured
     assert "thinking" not in request and "output_config" not in request
     assert "compressed passage" in request["messages"][0]["content"]
-    assert out.predicted == "B" and out.raw_response == "Answer: B"
+    assert out.predicted == "B" and out.raw_response == "Answer: B" and out.unsure is False
+    assert "question mark" in request["system"]  # the default prompt is the forced-choice one
     assert (out.api_input_tokens, out.api_output_tokens) == (2000, 4)
     assert abs(out.cost_usd - (2000 * 1.0 + 4 * 5.0) / 1e6) < 1e-12
 
@@ -109,10 +111,26 @@ def test_config_settings_reach_the_answerer(monkeypatch):
     from pcqa.answer import make_answerer
     from pcqa.config import load_config
 
-    monkeypatch.setattr(anthropic, "Anthropic", lambda: FakeClient())
+    monkeypatch.setattr(anthropic, "Anthropic", lambda **kwargs: FakeClient())
     config = load_config()
     answerer = make_answerer("haiku", config)
     assert answerer.model_id == "claude-haiku-5-5"
     assert answerer.thinking == config["answer"]["thinking"]
     assert answerer.max_tokens == config["answer"]["max_tokens"]
     assert answerer.input_usd_per_mtok == 0.10 and answerer.output_usd_per_mtok == 0.50
+    assert answerer.prompt_version == config["answer"]["prompt_version"] == "v2"
+
+
+def test_unsure_answers_and_prompt_version_are_recorded(articles):
+    article = articles[0]
+    question = article.questions[0]  # gold "B"
+    compressed = compress_question(get_compressor("trunc_head"), article, question, 0.5)
+
+    v2 = AnthropicAnswerer("some-model", client=FakeClient(reply="B?"))
+    record = validate_answer(answer_question(v2, question, compressed))
+    assert record["predicted"] == "B" and record["correct"] and record["unsure"] and record["prompt_version"] == "v2"
+
+    v1_client = FakeClient(reply="B")
+    v1 = AnthropicAnswerer("some-model", client=v1_client, prompt_version="v1")
+    record = answer_question(v1, question, compressed)
+    assert record["prompt_version"] == "v1" and "question mark" not in v1_client.requests[0]["system"]

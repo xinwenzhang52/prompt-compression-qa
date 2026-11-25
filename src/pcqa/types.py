@@ -59,3 +59,4 @@ class AnswerOutput:
     api_output_tokens: int | None
     latency_s: float
     cost_usd: float | None  # None when prices are not set in the config
+    unsure: bool = False  # prompt v2: the model marked its answer with "?"

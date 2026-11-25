@@ -13,16 +13,24 @@ retention_ratios: [0.25, 0.5, 0.75]
 query_includes_options: false
 
 question_sets:
-  # Development: pipeline checks, cost estimates, tuning. Taken from the train split
-  # so that the evaluation data never informs a design decision.
+  # Pipeline checks and quick looks. 50 questions from 10 train articles.
   pilot:
     split: train
     question_ids: data/pilot_question_ids.json
-  # Held-out evaluation. null = every dev question (2,086). Replace with a fixed
-  # list file once the pilot has settled the sample size.
+  # Tuning (chunk size, prompts, model choices). 25 train articles that are not in the
+  # pilot, all their questions. Nothing is ever tuned on the dev split.
+  tune:
+    split: train
+    question_ids: data/tune_question_ids.json
+  # Held-out evaluation: every dev question (2,086). Run it once, with final settings.
   eval:
     split: dev
     question_ids: null
+  # A fixed 40-article part of dev for methods that are too slow for all of it. Every
+  # method is compared on this set; fast methods also report the full `eval` set.
+  eval_core:
+    split: dev
+    question_ids: data/eval_core_question_ids.json
 
 # Answer model settings. Agree on these as a team, then do not change them between runs.
 #
@@ -32,6 +40,8 @@ question_sets:
 #                                               cost is then almost all input tokens)
 #   b) thinking: null, effort: low, max_tokens: 1024   (model may think before answering)
 answer:
+  prompt_version: v2         # v2 = forced choice with "?" when unsure; v1 = may refuse (see prompts.py)
+  workers: 1                 # questions sent at a time; raise with --workers for large runs
   max_tokens: 16
   thinking: disabled         # disabled | adaptive | null (null = API default, which is on)
   effort: null               # sent as output_config.effort; null = API default

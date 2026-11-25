@@ -2,7 +2,8 @@
 
     python experiments/evaluate.py --set pilot
 
-Prints one row per (model, method, target ratio) and writes results/summary_<set>.csv.
+Prints one row per (model, prompt version, method, target ratio) and writes
+results/summary_<set>.csv.
 Confidence intervals come from a document-level bootstrap (see src/pcqa/stats.py).
 """
 from __future__ import annotations
@@ -41,17 +42,22 @@ def main() -> None:
         writer.writeheader()
         writer.writerows(rows)
 
-    header = f"{'model':<18}{'method':<18}{'ratio':>6}{'n':>6}{'acc':>7}{'95% CI':>16}{'hard':>7}{'kept':>7}{'cmp ms':>9}{'e2e s':>8}{'$/q':>10}"
+    header = (
+        f"{'model':<18}{'pv':<4}{'method':<18}{'ratio':>6}{'n':>6}{'acc':>7}{'95% CI':>16}{'hard':>7}"
+        f"{'unsure':>8}{'no ltr':>8}{'kept':>7}{'cmp ms':>9}{'e2e s':>8}{'$/q':>10}"
+    )
     print(header)
     print("-" * len(header))
     for r in rows:
         ci = f"[{r['ci_low']:.3f}, {r['ci_high']:.3f}]"
         print(
-            f"{r['model']:<18}{r['method']:<18}{r['target_ratio']:>6.2f}{r['n_questions']:>6}"
-            f"{r['accuracy']:>7.3f}{ci:>16}{r['accuracy_hard']:>7.3f}{r['actual_ratio']:>7.3f}"
+            f"{r['model']:<18}{r['prompt_version']:<4}{r['method']:<18}{r['target_ratio']:>6.2f}{r['n_questions']:>6}"
+            f"{r['accuracy']:>7.3f}{ci:>16}{r['accuracy_hard']:>7.3f}"
+            f"{fmt(r['unsure_rate'], '>8.3f'):>8}{r['unparsed_rate']:>8.3f}{r['actual_ratio']:>7.3f}"
             f"{r['mean_compress_time_s'] * 1000:>9.1f}{r['mean_end_to_end_latency_s']:>8.2f}"
             f"{fmt(r['mean_total_cost_usd'], '>10.5f'):>10}"
         )
+    print("\nunsure = answers marked '?' (prompt v2); no ltr = replies with no letter, counted as wrong.")
     print(f"\nwrote {out}")
     if any(r["model"] == "mock" for r in rows):
         print("note: rows with model 'mock' are pipeline checks, not results.")
