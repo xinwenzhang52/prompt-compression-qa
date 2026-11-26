@@ -28,7 +28,7 @@ class LLMLingua2(Compressor):
         import torch
         from llmlingua import PromptCompressor
 
-        self.device = "mps" if torch.backends.mps.is_available() else "cpu"
+        self.device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
         self.model = PromptCompressor(
             model_name=self.model_name,
             device_map=self.device,
