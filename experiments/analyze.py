@@ -79,6 +79,9 @@ def paired_rows(by_key: dict, n_resamples: int, seed: int) -> list[dict]:
         add("vs head truncation", (method, ratio), ("trunc_head", ratio))
         if not method.endswith("_fixed"):
             add("sentence-aligned vs fixed-length", (method, ratio), (method + "_fixed", ratio))
+        if family(method) not in ("bm25", "embedding", "trunc"):
+            add("vs BM25 selection", (method, ratio), ("bm25", ratio))
+            add("vs embedding selection", (method, ratio), ("embedding", ratio))
     return rows
 
 
@@ -91,6 +94,11 @@ def oracle_rows(by_key: dict) -> list[dict]:
     full_acc = sum(r["correct"] for r in full) / len(full) if full else None
     for ratio in ratios:
         methods = sorted(m for m, r in by_key if r == ratio and m not in FIXED_RATIOS)
+        # A slow method may cover only part of the set (run_compress.py --only). Leave it
+        # out here, so the oracle keeps using every question.
+        most = max(len(by_key[(m, ratio)]) for m in methods)
+        partial = [m for m in methods if len(by_key[(m, ratio)]) < most]
+        methods = [m for m in methods if m not in partial]
         correct = defaultdict(set)
         questions = None
         for m in methods:
@@ -112,6 +120,7 @@ def oracle_rows(by_key: dict) -> list[dict]:
                 "oracle_accuracy": len(any_correct) / len(questions),
                 "full_article_accuracy": full_acc,
                 "methods": " ".join(methods),
+                "left_out_partial_coverage": " ".join(partial),
             }
         )
     return rows
@@ -154,6 +163,12 @@ def draw(rows: list[dict], out_dir, title_suffix: str) -> list[str]:
             solid_capstyle="round", solid_joinstyle="round",
         )
 
+    most = max(r["n_questions"] for r in rows)
+
+    def legend_label(method):
+        n = max(r["n_questions"] for r in series[method])
+        return method if n == most else f"{method} ({n:,} questions)"
+
     written = []
     specs = [
         ("accuracy_vs_retention.png", "actual_ratio", "Share of tokens kept (measured)", lambda v: v * 100, "{:.0f}%"),
@@ -172,7 +187,7 @@ def draw(rows: list[dict], out_dir, title_suffix: str) -> list[str]:
             highs = [(r["ci_high"] - r["accuracy"]) * 100 for r in points]
             st = style(method)
             ax.errorbar(xs, ys, yerr=[lows, highs], fmt="none", ecolor=st["color"], elinewidth=1, alpha=0.45, capsize=0)
-            ax.plot(xs, ys, label=method, **st)
+            ax.plot(xs, ys, label=legend_label(method), **st)
         if key == "actual_ratio":
             for name, label, dash in (("full", "full article", "-"), ("no_passage", "no passage", (0, (2, 2)))):
                 if name in baselines:
@@ -246,6 +261,9 @@ def main() -> None:
         print(f"ratio {o['target_ratio']:.2f}: best single method {o['best_single_method']} "
               f"{o['best_single_accuracy'] * 100:.1f}%, oracle over {o['n_methods']} methods "
               f"{o['oracle_accuracy'] * 100:.1f}% ({o['n_questions']} questions)")
+    for o in oracle:
+        if o["left_out_partial_coverage"]:
+            print(f"ratio {o['target_ratio']:.2f}: not in the oracle (fewer questions): {o['left_out_partial_coverage']}")
     if oracle:
         print("The oracle is an upper bound and is optimistic: with forced-choice answers, some of the\n"
               "extra correct answers are lucky guesses by one of the methods.")

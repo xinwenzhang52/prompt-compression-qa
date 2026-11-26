@@ -11,5 +11,6 @@ matplotlib
 # Retrieval (embedding chunk selection). BM25 is implemented in the repo and needs nothing.
 sentence-transformers
 
-# Method owners: add your packages here when your method lands, with the versions you tested.
-# neural compressors: llmlingua, torch, transformers
+# Neural compressors (LLMLingua-2, LongLLMLingua). The models are downloaded on first use:
+# about 2.2 GB each for the two currently used.
+llmlingua

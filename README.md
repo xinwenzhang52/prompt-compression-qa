@@ -23,17 +23,17 @@ separately. The demo runs the same code as the experiments.
 | No passage (question and options only) | `no_passage` | evaluation | done |
 | Head / tail / head+tail truncation | `trunc_head`, `trunc_tail`, `trunc_headtail` | evaluation | done |
 | BM25 chunk selection | `bm25`, `bm25_fixed` | retrieval + demo | done |
-| Embedding chunk selection | `embedding`, `embedding_fixed` | retrieval + demo | written; not yet run with the real embedding model |
-| LLMLingua-2 | `llmlingua2` | neural compressors | to do |
-| LongLLMLingua | `longllmlingua` | neural compressors | to do |
+| Embedding chunk selection | `embedding`, `embedding_fixed` | retrieval + demo | done |
+| LLMLingua-2 | `llmlingua2` | neural compressors | written; run on dev at 25% only |
+| LongLLMLingua | `longllmlingua` | neural compressors | written; run with `experiments/run_longllmlingua.sh` |
 | Selective Context | `selective_context` | neural compressors | to do |
 | Hybrid (retrieval, then LLMLingua-2) | `hybrid` | neural compressors | to do |
 
 `*_fixed` uses fixed-length chunks; the plain name uses sentence/paragraph-aligned
 chunks. Comparing the two is the chunking ablation.
 
-Results so far are pilot runs only (50 train questions); see `results/`. The held-out
-evaluation on dev has not been run.
+The baselines and the four retrieval variants have been run on all of dev (2,086
+questions) at 25%, 50%, and 75%; see `results/`.
 
 ## Setup
 
@@ -80,6 +80,16 @@ Several methods, all ratios, baselines, and the summary with one command:
 python experiments/run_all.py --methods bm25 embedding --set pilot              # small set
 python experiments/run_all.py --methods bm25 embedding --set eval --workers 8   # all of dev
 ```
+
+A slow method can cover a fixed part of a set, here the 720-question core of dev
+(`experiments/run_longllmlingua.sh` does this for LongLLMLingua, with a timing check first):
+
+```bash
+python experiments/run_all.py --methods longllmlingua --set eval --only data/eval_core_question_ids.json
+```
+
+Compression saves every record as it is made, so a stopped run continues with the same
+command. Comparisons with other methods use the questions both have.
 
 Then compare the methods and draw the figures (no API calls):
 

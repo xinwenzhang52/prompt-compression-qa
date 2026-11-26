@@ -9,6 +9,10 @@ PLANNED = {
     "llmlingua2", "longllmlingua", "selective_context", "hybrid",
 }
 RATIOS = (0.25, 0.5, 0.75)
+# These load a model of 1 GB or more. The unit tests must run with no downloads, so
+# they are checked by running them on the pilot set instead (see README).
+HEAVY = {"llmlingua2", "longllmlingua", "selective_context", "hybrid"}
+LIGHT = [n for n in implemented() if n not in HEAVY]
 
 
 def test_registry_lists_all_planned_methods():
@@ -35,7 +39,7 @@ def test_no_passage_gives_the_model_nothing(articles):
     assert result.input_tokens > 0
 
 
-@pytest.mark.parametrize("name", [n for n in implemented() if n != "no_passage"])
+@pytest.mark.parametrize("name", [n for n in LIGHT if n != "no_passage"])
 @pytest.mark.parametrize("ratio", RATIOS)
 def test_contract(name, ratio, articles, make_compressor):
     compressor = make_compressor(name)
@@ -58,7 +62,7 @@ def test_contract(name, ratio, articles, make_compressor):
         assert result.output_tokens < result.input_tokens
 
 
-@pytest.mark.parametrize("name", implemented())
+@pytest.mark.parametrize("name", LIGHT)
 def test_question_agnostic_methods_ignore_the_question(name, articles, make_compressor):
     compressor = make_compressor(name)
     if compressor.question_aware:

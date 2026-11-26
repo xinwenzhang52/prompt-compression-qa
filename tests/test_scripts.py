@@ -1,4 +1,5 @@
 """The experiment scripts, run end to end on synthetic data with the mock model."""
+import csv
 import json
 import runpy
 import sys
@@ -164,3 +165,72 @@ def test_prompt_override_writes_to_its_own_folder(config_path, tmp_path, monkeyp
     assert len(answers) == 15 and {a["prompt_version"] for a in answers} == {"v3"}
     meta = json.loads((tmp_path / "results/answers/pilot/mock_v3/no_passage_r0.00.meta.json").read_text())
     assert meta["prompt_version"] == "v3" and meta["answer_settings"] == {}
+
+
+def test_compression_resumes_and_reuses_article_results(config_path, tmp_path, monkeypatch, capsys):
+    path = tmp_path / "results/compressed/pilot/trunc_head_r0.50.jsonl"
+    args = ("run_compress.py", "--method", "trunc_head", "--ratios", "0.5")
+    run(*args, "--limit", "4", monkeypatch=monkeypatch, config=config_path)
+    assert len(lines(path)) == 4
+
+    capsys.readouterr()
+    run(*args, monkeypatch=monkeypatch, config=config_path)          # picks up where it stopped
+    records = lines(path)
+    assert len(records) == 15 and len({r["question_id"] for r in records}) == 15
+    assert "(4 were already present)" in capsys.readouterr().out
+    # Question-agnostic: one compression per article (3 articles), the rest reuse it.
+    assert sum("reused_article_result" not in r["meta"] for r in records) == 3
+    by_article = {}
+    for r in records:
+        by_article.setdefault(r["article_id"], set()).add((r["compressed_text"], r["compress_time_s"]))
+    assert all(len(v) == 1 for v in by_article.values())
+
+    run(*args, monkeypatch=monkeypatch, config=config_path)          # nothing left
+    assert "nothing to do, 15 records already present" in capsys.readouterr().out
+    assert len(lines(path)) == 15
+
+    run(*args, "--overwrite", "--limit", "2", monkeypatch=monkeypatch, config=config_path)
+    assert len(lines(path)) == 2
+
+
+def test_question_aware_compression_resumes_without_reuse(config_path, tmp_path, monkeypatch):
+    path = tmp_path / "results/compressed/pilot/bm25_r0.50.jsonl"
+    args = ("run_compress.py", "--method", "bm25", "--ratios", "0.5")
+    run(*args, "--limit", "7", monkeypatch=monkeypatch, config=config_path)
+    run(*args, monkeypatch=monkeypatch, config=config_path)
+    records = lines(path)
+    assert len(records) == 15 and len({r["question_id"] for r in records}) == 15
+    assert not any("reused_article_result" in r["meta"] for r in records)
+
+
+def test_only_restricts_compression_and_can_be_extended_later(config_path, tmp_path, monkeypatch):
+    core = tmp_path / "core.json"
+    core.write_text(json.dumps({"question_ids": ["100_SETA_1", "200_SETB_2", "300_SETA_3"]}))
+    args = ("run_all.py", "--methods", "bm25", "--ratios", "0.5", "--model", "mock")
+    assert run(*args, "--only", str(core), monkeypatch=monkeypatch, config=config_path) == 0
+    compressed = tmp_path / "results/compressed/pilot/bm25_r0.50.jsonl"
+    answers = tmp_path / "results/answers/pilot/mock_v2/bm25_r0.50.jsonl"
+    assert sorted(r["question_id"] for r in lines(compressed)) == ["100_SETA_1", "200_SETB_2", "300_SETA_3"]
+    assert len(lines(answers)) == 3
+    assert run(*args, monkeypatch=monkeypatch, config=config_path) == 0   # the rest, later
+    assert len(lines(compressed)) == 15 and len(lines(answers)) == 15
+
+
+def test_analyze_keeps_the_oracle_on_all_questions_when_a_method_covers_part(config_path, tmp_path, monkeypatch, capsys):
+    core = tmp_path / "core.json"
+    core.write_text(json.dumps({"question_ids": ["100_SETA_1", "200_SETB_2", "300_SETA_3"]}))
+    base = ("run_all.py", "--ratios", "0.5", "--model", "mock")
+    assert run(*base, "--methods", "bm25", monkeypatch=monkeypatch, config=config_path) == 0
+    assert run(*base, "--methods", "trunc_tail", "--only", str(core), monkeypatch=monkeypatch, config=config_path) == 0
+    capsys.readouterr()
+    assert run("analyze.py", "--model", "mock", monkeypatch=monkeypatch, config=config_path) == 0
+    out = capsys.readouterr().out
+    assert "not in the oracle (fewer questions): trunc_tail" in out
+    folder = tmp_path / "results/analysis/pilot_mock_v2"
+    with open(folder / "oracle.csv") as f:
+        oracle = list(csv.DictReader(f))
+    assert oracle[0]["n_questions"] == "15" and oracle[0]["left_out_partial_coverage"] == "trunc_tail"
+    with open(folder / "paired.csv") as f:
+        paired = {(r["comparison"], r["a"]): r for r in csv.DictReader(f)}
+    assert paired[("vs full article", "trunc_tail")]["n_questions"] == "3"
+    assert paired[("vs head truncation", "trunc_tail")]["n_questions"] == "3"

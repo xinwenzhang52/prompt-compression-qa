@@ -8,8 +8,7 @@ The full-article baseline, the no-passage baseline, and head truncation are alwa
 added, so the summary has something to compare against. Ratios run in the order given (default: from the config),
 so the first ratio is finished for all methods before the next one starts.
 
-Safe to stop and re-run: existing compressed files are kept, and questions that already
-have an answer are skipped.
+Safe to stop and re-run: compression and answering both pick up where they stopped.
 """
 from __future__ import annotations
 
@@ -19,8 +18,7 @@ import sys
 from pathlib import Path
 
 from pcqa.compressors import FIXED_RATIOS, implemented
-from pcqa.config import load_config, resolve
-from pcqa.io import compressed_path
+from pcqa.config import load_config
 
 HERE = Path(__file__).resolve().parent
 BASELINES = ["trunc_head"]
@@ -39,11 +37,11 @@ def main() -> None:
     parser.add_argument("--set", dest="question_set", default="pilot")
     parser.add_argument("--model", default="haiku", help="a model key from the config, or 'mock'")
     parser.add_argument("--workers", type=int, help="questions sent to the answer model at a time")
+    parser.add_argument("--only", metavar="FILE", help="compress only the questions listed in this file (see run_compress.py)")
     parser.add_argument("--config")
     args = parser.parse_args()
 
     config = load_config(args.config)
-    results_dir = resolve(config["results_dir"])
     ratios = args.ratios or config["retention_ratios"]
     ready = set(implemented())
     methods = [m for m in (args.methods or sorted(ready)) if m not in FIXED_RATIOS]
@@ -56,8 +54,8 @@ def main() -> None:
 
     def step(method: str, ratio: float) -> None:
         ratio_args = [] if method in FIXED_RATIOS else ["--ratios", str(ratio)]
-        if not compressed_path(results_dir, args.question_set, method, ratio).exists():
-            run("run_compress.py", "--method", method, *ratio_args, *common)
+        only_args = ["--only", args.only] if args.only else []
+        run("run_compress.py", "--method", method, *ratio_args, *only_args, *common)  # resumes; quick if complete
         worker_args = ["--workers", str(args.workers)] if args.workers else []
         run("run_answer.py", "--method", method, *ratio_args, "--model", args.model, *worker_args, *common)
 

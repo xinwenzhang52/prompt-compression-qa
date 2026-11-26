@@ -5,6 +5,11 @@
     python experiments/run_compress.py --method no_passage --set pilot    # ratio 0.0
 
 Writes results/compressed/<set>/<method>_r<ratio>.jsonl and a .meta.json next to it.
+
+Each record is saved as soon as it is made, and a run picks up where the last one
+stopped: questions already in the output file are skipped. So a long run (LongLLMLingua
+takes many seconds per question) can be interrupted and started again with the same
+command. Use --overwrite to start from scratch.
 """
 from __future__ import annotations
 
@@ -12,12 +17,12 @@ import argparse
 import datetime as dt
 import json
 import platform
-import sys
+import time
 
 from pcqa.compressors import FIXED_RATIOS, available, get_compressor
 from pcqa.config import load_config, resolve
 from pcqa.data import load_question_ids, load_quality, select_questions
-from pcqa.io import compressed_path, validate_compressed, write_jsonl
+from pcqa.io import compressed_path, read_jsonl, validate_compressed, write_jsonl
 from pcqa.pipeline import make_compressed_record
 from pcqa.prompts import build_query
 from pcqa.tokens import get_tokenizer
@@ -36,7 +41,12 @@ def main() -> None:
     parser.add_argument("--set", dest="question_set", default="pilot")
     parser.add_argument("--ratios", type=float, nargs="+", help="default: retention_ratios from the config")
     parser.add_argument("--limit", type=int, help="only the first N questions (for quick checks)")
-    parser.add_argument("--overwrite", action="store_true")
+    parser.add_argument(
+        "--only", metavar="FILE",
+        help="only the questions listed in this file, e.g. data/eval_core_question_ids.json: a slow method "
+        "can then cover a fixed part of a set, and be extended to the rest later by dropping the option",
+    )
+    parser.add_argument("--overwrite", action="store_true", help="delete existing output and start again")
     parser.add_argument(
         "--param", action="append", default=[], metavar="KEY=VALUE",
         help="a setting for the method, e.g. --param chunk_tokens=64 (repeatable; overrides the config)",
@@ -58,13 +68,28 @@ def main() -> None:
 
     label = f"{args.method}-{args.tag}" if args.tag else args.method
     paths = {r: compressed_path(results_dir, args.question_set, label, r) for r in ratios}
-    existing = [p for p in paths.values() if p.exists()]
-    if existing and not args.overwrite:
-        sys.exit(f"refusing to overwrite {existing[0]} (use --overwrite)")
-
     pairs = load_pairs(config, args.question_set)
+    if args.only:
+        wanted = set(load_question_ids(resolve(args.only)))
+        pairs = [(a, q) for a, q in pairs if q.question_id in wanted]
+        if not pairs:
+            raise SystemExit(f"no question of set {args.question_set!r} is listed in {args.only}")
     if args.limit:
         pairs = pairs[: args.limit]
+
+    # What is already there, and what is left to do.
+    existing: dict[float, list[dict]] = {}
+    todo: dict[float, list] = {}
+    for ratio, path in paths.items():
+        if args.overwrite and path.exists():
+            path.unlink()
+        existing[ratio] = [validate_compressed(r) for r in read_jsonl(path)] if path.exists() else []
+        done = {r["question_id"] for r in existing[ratio]}
+        todo[ratio] = [(a, q) for a, q in pairs if q.question_id not in done]
+    if not any(todo.values()):
+        for ratio, path in paths.items():
+            print(f"{path.name}: nothing to do, {len(existing[ratio])} records already present")
+        return
 
     # Optional per-method settings, e.g. method_params: {bm25: {chunk_tokens: 96}} in the config.
     params = dict((config.get("method_params") or {}).get(args.method, {}))
@@ -75,30 +100,51 @@ def main() -> None:
     compressor.ensure_setup()
 
     for ratio, path in paths.items():
-        records = []
-        per_article = {}  # question-agnostic methods: compress each article once
-        for article, question in pairs:
+        records = existing[ratio]
+        n_before = len(records)
+        # Question-agnostic methods: compress each article once and reuse the result.
+        per_article = {} if compressor.question_aware else {r["article_id"]: r for r in records}
+        started = last_report = time.monotonic()
+        n_compressed = 0
+        for article, question in todo[ratio]:
             query = build_query(question, include_options)
-            reused = False
-            if compressor.question_aware:
-                result = compressor.compress(article.text, query, ratio)
-            elif article.article_id in per_article:
-                result, reused = per_article[article.article_id], True
-            else:
-                result = per_article[article.article_id] = compressor.compress(article.text, query, ratio)
-            record = make_compressed_record(compressor, question, ratio, query, result)
-            record["method"] = label
-            if reused:
+            if article.article_id in per_article:
                 # Same text and same measured time as the first question of this article.
-                record["meta"] = {**record["meta"], "reused_article_result": True}
-            records.append(validate_compressed(record))
+                base = per_article[article.article_id]
+                record = {
+                    **base,
+                    "question_id": question.question_id,
+                    "query": query,
+                    "meta": {**base["meta"], "reused_article_result": True},
+                }
+            else:
+                result = compressor.compress(article.text, query, ratio)
+                record = make_compressed_record(compressor, question, ratio, query, result)
+                record["method"] = label
+                n_compressed += 1
+                if not compressor.question_aware:
+                    per_article[article.article_id] = record
+            # Saved one line at a time, so an interrupted run loses nothing.
+            write_jsonl(path, [validate_compressed(record)], append=True)
+            records.append(record)
 
-        write_jsonl(path, records)
+            now = time.monotonic()
+            if now - last_report >= 60 and n_compressed:
+                last_report = now
+                per_item = (now - started) / n_compressed
+                left = len(todo[ratio]) - (len(records) - n_before)
+                print(
+                    f"  {path.name}: {len(records)}/{n_before + len(todo[ratio])} done, "
+                    f"{per_item:.1f} s per compression, about {left * per_item / 3600:.1f} h left at this ratio",
+                    flush=True,
+                )
+
         meta = {
             "method": label,
             "base_method": args.method,
             "target_ratio": ratio,
             "question_set": args.question_set,
+            "only": args.only,
             "n_records": len(records),
             "setup_time_s": compressor.setup_time_s,
             "tokenizer": compressor.tokenizer.name,
@@ -113,7 +159,8 @@ def main() -> None:
         n = len(records)
         mean_ratio = sum(r["actual_ratio"] for r in records) / n
         mean_time = sum(r["compress_time_s"] for r in records) / n
-        print(f"{path.name}: {n} records, actual ratio {mean_ratio:.3f}, mean compress time {mean_time * 1000:.1f} ms")
+        note = f" ({n_before} were already present)" if n_before else ""
+        print(f"{path.name}: {n} records{note}, actual ratio {mean_ratio:.3f}, mean compress time {mean_time * 1000:.1f} ms")
 
 
 if __name__ == "__main__":
