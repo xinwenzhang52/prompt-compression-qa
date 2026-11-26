@@ -14,11 +14,43 @@ Record the model name and device in `CompressionOutput.meta`.
 from __future__ import annotations
 
 from pcqa.compressors import register
-from pcqa.compressors._stub import StubCompressor
+from pcqa.compressors.base import Compressor
+from pcqa.types import CompressionOutput
 
 
 @register
-class LLMLingua2(StubCompressor):
+class LLMLingua2(Compressor):
     name = "llmlingua2"
-    owner = "neural compressors"
     question_aware = False
+    model_name = "microsoft/llmlingua-2-xlm-roberta-large-meetingbank"
+
+    def setup(self) -> None:
+        import torch
+        from llmlingua import PromptCompressor
+
+        self.device = "mps" if torch.backends.mps.is_available() else "cpu"
+        self.model = PromptCompressor(
+            model_name=self.model_name,
+            device_map=self.device,
+            use_llmlingua2=True,
+        )
+
+    def _compress(
+        self, document: str, question: str, target_tokens: int
+    ) -> CompressionOutput:
+        if self.tokenizer.count(document) <= target_tokens:
+            text = document
+        else:
+            result = self.model.compress_prompt(
+                document,
+                target_token=target_tokens,
+                use_context_level_filter=False,
+            )
+            text = self.tokenizer.truncate(
+                result["compressed_prompt"], target_tokens
+            )
+
+        return CompressionOutput(
+            text=text,
+            meta={"model_name": self.model_name, "device": self.device},
+        )
