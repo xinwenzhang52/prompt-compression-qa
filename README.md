@@ -26,7 +26,7 @@ separately. The demo runs the same code as the experiments.
 | Embedding chunk selection | `embedding`, `embedding_fixed` | retrieval + demo | written; not yet run with the real embedding model |
 | LLMLingua-2 | `llmlingua2` | neural compressors | to do |
 | LongLLMLingua | `longllmlingua` | neural compressors | to do |
-| Selective Context | `selective_context` | neural compressors | to do |
+| Selective Context (token-level GPT-2) | `selective_context` | neural compressors | done |
 | Hybrid (retrieval, then LLMLingua-2) | `hybrid` | neural compressors | to do |
 
 `*_fixed` uses fixed-length chunks; the plain name uses sentence/paragraph-aligned
@@ -71,6 +71,9 @@ One method at one retention level, for example BM25 at 25%:
 python experiments/run_compress.py --method bm25 --set pilot --ratios 0.25
 python experiments/run_answer.py   --method bm25 --set pilot --ratios 0.25 --model haiku
 ```
+
+Use `--method selective_context` to run Selective Context. Its first run downloads
+GPT-2 from Hugging Face. Compression runs locally and needs no API key.
 
 `run_answer.py` can be re-run safely; it skips questions that already have an answer.
 
@@ -171,8 +174,8 @@ tests/               unit, integration, and demo smoke tests
 2. Hand over work through JSONL files only.
 3. Each method lives in its own module, and everyone commits their own work from their
    own account.
-4. Run `python -m pytest` before you push. A finished method is picked up by the
-   contract test automatically.
+4. Run `python -m pytest` before you push. Compressor contract tests run offline.
+   Use pilot runs to exercise LLMLingua methods with real model weights.
 
 ## Known gaps
 

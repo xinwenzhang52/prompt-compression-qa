@@ -11,5 +11,9 @@ matplotlib
 # Retrieval (embedding chunk selection). BM25 is implemented in the repo and needs nothing.
 sentence-transformers
 
+# Selective Context (local GPT-2). Tested with torch 2.15.0 and transformers 5.24.1.
+torch
+transformers
+
 # Method owners: add your packages here when your method lands, with the versions you tested.
-# neural compressors: llmlingua, torch, transformers
+# remaining neural compressors: llmlingua

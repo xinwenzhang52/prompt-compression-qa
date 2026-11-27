@@ -3,12 +3,14 @@ need no dataset, no internet, and no API key."""
 from __future__ import annotations
 
 import json
+import re
 import zlib
 
 import numpy as np
 import pytest
 
 from pcqa.compressors import get_compressor
+from pcqa.compressors.selective_context import SelectiveContext
 from pcqa.data import load_quality
 from pcqa.tokens import RegexTokenizer
 
@@ -70,12 +72,23 @@ def fake_encoder(texts):
 
 
 @pytest.fixture
-def make_compressor():
-    """Build any registered method; embedding methods get the fake encoder."""
+def make_compressor(monkeypatch):
+    """Build registered methods with model doubles where needed."""
+
+    def fake_tokenize(text, **kwargs):
+        offsets = [match.span() for match in re.finditer(r"\w+|[^\w\s]", text)]
+        return {"input_ids": list(range(len(offsets))), "offset_mapping": offsets}
+
+    def fake_selective_setup(compressor):
+        compressor._model_tokenizer = fake_tokenize
+        compressor._stride = 512
 
     def make(name, **kwargs):
         if name.startswith("embedding"):
             kwargs.setdefault("encoder", fake_encoder)
+        if name == "selective_context":
+            monkeypatch.setattr(SelectiveContext, "setup", fake_selective_setup)
+            monkeypatch.setattr(SelectiveContext, "_score_tokens", lambda self, ids: list(map(float, ids)))
         return get_compressor(name, **kwargs)
 
     return make
