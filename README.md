@@ -27,7 +27,7 @@ separately. The demo runs the same code as the experiments.
 | LLMLingua-2 | `llmlingua2` | neural compressors | to do |
 | LongLLMLingua | `longllmlingua` | neural compressors | to do |
 | Selective Context (token-level GPT-2) | `selective_context` | neural compressors | done |
-| Hybrid (retrieval, then LLMLingua-2) | `hybrid` | neural compressors | to do |
+| Hybrid (retrieval, then LLMLingua-2) | `hybrid` | neural compressors | implemented |
 
 `*_fixed` uses fixed-length chunks; the plain name uses sentence/paragraph-aligned
 chunks. Comparing the two is the chunking ablation.
@@ -74,6 +74,12 @@ python experiments/run_answer.py   --method bm25 --set pilot --ratios 0.25 --mod
 
 Use `--method selective_context` to run Selective Context. Its first run downloads
 GPT-2 from Hugging Face. Compression runs locally and needs no API key.
+
+Use `--method hybrid` to run BM25 retrieval followed by LLMLingua-2. Retrieval
+uses up to twice the final token budget, capped at the midpoint between the final
+and original lengths. Set `--param retrieval_method=embedding --tag embedding` to
+try embedding retrieval instead. The output records both budgets and measures the
+combined compression time.
 
 `run_answer.py` can be re-run safely; it skips questions that already have an answer.
 

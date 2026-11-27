@@ -15,5 +15,5 @@ sentence-transformers
 torch
 transformers
 
-# Method owners: add your packages here when your method lands, with the versions you tested.
-# remaining neural compressors: llmlingua
+# LLMLingua-2 is used by both compressors. Tested with llmlingua 0.2.2.
+llmlingua

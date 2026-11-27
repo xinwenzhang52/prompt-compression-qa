@@ -10,9 +10,11 @@ import numpy as np
 import pytest
 
 from pcqa.compressors import get_compressor
+from pcqa.compressors.llmlingua2 import LLMLingua2
 from pcqa.compressors.selective_context import SelectiveContext
 from pcqa.data import load_quality
 from pcqa.tokens import RegexTokenizer
+from pcqa.types import CompressionOutput
 
 
 @pytest.fixture(autouse=True)
@@ -83,12 +85,18 @@ def make_compressor(monkeypatch):
         compressor._model_tokenizer = fake_tokenize
         compressor._stride = 512
 
+    def fake_prune(compressor, document, question, target_tokens):
+        return CompressionOutput(text=compressor.tokenizer.truncate(document, target_tokens))
+
     def make(name, **kwargs):
         if name.startswith("embedding"):
             kwargs.setdefault("encoder", fake_encoder)
         if name == "selective_context":
             monkeypatch.setattr(SelectiveContext, "setup", fake_selective_setup)
             monkeypatch.setattr(SelectiveContext, "_score_tokens", lambda self, ids: list(map(float, ids)))
+        if name == "hybrid":
+            monkeypatch.setattr(LLMLingua2, "setup", lambda self: None)
+            monkeypatch.setattr(LLMLingua2, "_compress", fake_prune)
         return get_compressor(name, **kwargs)
 
     return make
