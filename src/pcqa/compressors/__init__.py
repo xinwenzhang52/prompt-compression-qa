@@ -19,6 +19,7 @@ _MODULES = (
     "pcqa.compressors.longllmlingua",
     "pcqa.compressors.selective_context",
     "pcqa.compressors.hybrid",
+    "pcqa.compressors.custom",
 )
 
 
