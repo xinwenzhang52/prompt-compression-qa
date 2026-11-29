@@ -26,7 +26,7 @@ separately. The demo runs the same code as the experiments.
 | Embedding chunk selection | `embedding`, `embedding_fixed` | retrieval + demo | written; not yet run with the real embedding model |
 | LLMLingua-2 | `llmlingua2` | neural compressors | to do |
 | LongLLMLingua | `longllmlingua` | neural compressors | to do |
-| Selective Context (token-level GPT-2) | `selective_context` | neural compressors | Complete; 25%, 50%, and 75% compression and QA evaluation finished (2,086/2,086 each) |
+| Selective Context (token-level GPT-2) | `selective_context` | neural compressors | done |
 | Hybrid (retrieval, then LLMLingua-2) | `hybrid` | neural compressors | Implemented; 25% pilot compression complete (50/50) |
 
 `*_fixed` uses fixed-length chunks; the plain name uses sentence/paragraph-aligned
