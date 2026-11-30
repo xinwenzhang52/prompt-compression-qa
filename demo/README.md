@@ -1,0 +1,84 @@
+# Demo
+
+A web page that runs the real pipeline on one question and compares compression methods
+side by side: the answer, the tokens sent, the cost, the time, and a map of which parts
+of the article each method kept.
+
+## Start
+
+From the repository root, after the setup steps in the main README (data downloaded,
+`ANTHROPIC_API_KEY` in `.env`):
+
+```bash
+streamlit run demo/app.py
+```
+
+The page opens in the browser. Pick a question, choose how much of the article to keep,
+choose the methods, and press **Run**.
+
+## Before presenting
+
+```bash
+python demo/preflight.py
+```
+
+This runs every sample question through the live system at all three levels with the
+default methods (75 API calls, a few cents, about a minute). It prints the answer and
+the time for each, compares each answer with the saved evaluation run, and ends with
+`READY` or a list of problems. It also saves each run as a backup (see below). Run it
+the day before, and again on the network you will present on.
+
+`python demo/preflight.py --model mock` checks everything except the API, with no cost.
+
+## A three-minute script
+
+1. **The task (20 s).** Long prompts cost money per token. The page shortens the article
+   and shows what that does to the answer. Point at the three steps in the sidebar.
+2. **"Answer near the end", 25% kept. Run.** Keeping the start answers wrongly; keeping
+   the end and BM25 selection answer correctly, at about a third of the cost of the full
+   article. The bars show why: the start does not contain the answer.
+3. **"Answer near the start". Run.** Now keeping the end fails. Selection is still right,
+   because it does not depend on where the answer is.
+4. **"Needs the whole story". Run at 25%, then at 75%.** At 25% most methods fail; at 75%
+   they recover. Compression has a price, and this is the kind of question that pays it.
+5. **Tab "Results on the whole dev set".** These were not three lucky examples: the table
+   has every method on all 2,086 dev questions, with confidence intervals and cost.
+6. **If there is time:** add LLMLingua-2 or the LLM summary to the methods. They show
+   their saved evaluation answer for the same question, marked as saved.
+
+## What is live and what is saved
+
+Every row in the result table has a **Source**:
+
+| Source | Meaning |
+|---|---|
+| Live | Compressed and answered now, on this machine. |
+| Saved (evaluation run) | Read from `results/answers`. Used for methods that load a large model or call an API to compress, unless "Run slow methods live" is on. The compressed passage was not saved, so there is no map for these rows. |
+| Backup of a live run (date) | An earlier live run on this machine, shown because the live run just failed. The reason is shown above the table. |
+| Failed | Could not be run, and nothing saved was found. The reason is shown. |
+
+The fast methods (full article, no passage, the three truncations, BM25, embeddings)
+always run live. The column **Evaluation run** shows the saved answer to the same
+question, so a live answer can be compared with the evaluation.
+
+The no-passage baseline uses the stricter prompt `v3`, as in the evaluation.
+
+## If something goes wrong
+
+- **A method fails:** the other methods still finish, and the page says why the one failed.
+- **The API cannot be reached:** the page waits at most 30 seconds, then shows a backup of
+  an earlier live run if there is one (made by `preflight.py` or by any earlier Run), and
+  says so. Backups are in `results/demo_backup/` and are not committed.
+- **No API key:** only the mock answer model is offered, and the page says that its
+  answers are placeholders.
+- **As a last resort:** keep a screen recording of a full run, and say that it is a recording.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `demo/app.py` | The page. |
+| `demo/preflight.py` | The check to run before presenting. |
+| `demo/sample_inputs.json` | The sample questions, with a label and a note on what each one shows. |
+| `src/pcqa/demo.py` | The logic behind both, tested in `tests/test_demo_logic.py` and `tests/test_demo_smoke.py`. |
+| `.streamlit/config.toml` | Page settings (color, no toolbar). |

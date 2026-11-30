@@ -1,4 +1,5 @@
-"""Demo smoke test: the page loads, a run completes, and the results are shown."""
+"""The demo page, driven without a browser: it loads, runs several methods side by side,
+says where each result comes from, and keeps working when one part fails."""
 import json
 from pathlib import Path
 
@@ -6,15 +7,50 @@ import pytest
 import yaml
 
 pytest.importorskip("streamlit")
+import streamlit as st  # noqa: E402
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
+from pcqa import demo  # noqa: E402
+from pcqa.compressors import get_compressor  # noqa: E402
+from pcqa.data import load_quality  # noqa: E402
+from pcqa.types import AnswerOutput  # noqa: E402
+
 APP = Path(__file__).resolve().parents[1] / "demo" / "app.py"
+QUESTION = "100_SETA_1"
+FAST = ["full", "trunc_head", "bm25"]
+
+
+class StubAnswerer:
+    """Stands in for the API model: always right, with a price and a latency."""
+
+    model_id = "stub-model"
+    prompt_version = "v2"
+
+    def answer(self, context, question):
+        return AnswerOutput(predicted=question.gold, raw_response=question.gold, api_input_tokens=100,
+                            api_output_tokens=1, latency_s=0.02, cost_usd=0.0001 + len(context) / 1e7)
+
+
+def saved_record(question_id: str, method: str, ratio: float, correct: bool = True) -> dict:
+    return {
+        "question_id": question_id, "article_id": question_id.split("_")[0], "method": method, "target_ratio": ratio,
+        "model": "stub-model", "prompt_version": "v2", "predicted": "B" if correct else "C", "gold": "B",
+        "correct": correct, "is_hard": False, "input_tokens": 800, "output_tokens": round(800 * ratio),
+        "compress_time_s": 1.5, "aux_cost_usd": 0.0, "api_input_tokens": 300, "api_output_tokens": 1,
+        "answer_latency_s": 2.0, "answer_cost_usd": 0.00004, "raw_response": "B", "unsure": False,
+    }
 
 
 @pytest.fixture
 def demo_config(tmp_path, quality_dir, monkeypatch):
     samples = tmp_path / "samples.json"
-    samples.write_text(json.dumps({"question_set": "pilot", "question_ids": ["100_SETA_1", "200_SETB_2"]}))
+    samples.write_text(json.dumps({
+        "question_set": "pilot",
+        "samples": [
+            {"question_id": QUESTION, "label": "First example", "look_for": "Compare the bars."},
+            {"question_id": "200_SETB_2"},
+        ],
+    }))
     config = {
         "data_dir": str(quality_dir),
         "results_dir": str(tmp_path / "results"),
@@ -23,33 +59,165 @@ def demo_config(tmp_path, quality_dir, monkeypatch):
         "query_includes_options": False,
         "question_sets": {"pilot": {"split": "train", "question_ids": None}},
         "answer": {"max_tokens": 16, "temperature": None, "models": {"haiku": {"id": "x"}}},
+        "bootstrap": {"n_resamples": 100, "seed": 0},
         "demo": {"sample_inputs": str(samples)},
     }
     path = tmp_path / "config.yaml"
     path.write_text(yaml.safe_dump(config))
     monkeypatch.setenv("PCQA_CONFIG", str(path))
-    # Keep the smoke test independent of a developer's ignored project .env file.
+    # Keep the tests independent of a developer's ignored project .env file.
     monkeypatch.setenv("ANTHROPIC_API_KEY", "")
-    return path
+    st.cache_data.clear()
+    st.cache_resource.clear()
+    yield path
+    st.cache_data.clear()
+    st.cache_resource.clear()
+
+
+@pytest.fixture
+def with_api_model(demo_config, monkeypatch):
+    """An API key is set and the API model is replaced by a stub."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setattr("pcqa.answer.make_answerer", lambda key, config, **kwargs: StubAnswerer())
+    return demo_config
+
+
+def write_eval(tmp_path, method: str, ratio: float, question_ids=(QUESTION, "200_SETB_2"), correct=True):
+    folder = tmp_path / "results" / "answers" / "pilot" / "haiku_v2"
+    folder.mkdir(parents=True, exist_ok=True)
+    with open(folder / f"{method}_r{ratio:.2f}.jsonl", "w") as f:
+        for q in question_ids:
+            f.write(json.dumps(saved_record(q, method, ratio, correct)) + "\n")
+
+
+def start():
+    return AppTest.from_file(str(APP), default_timeout=30).run()
+
+
+def press_run(app, methods=FAST):
+    app.multiselect[0].set_value(methods)
+    return app.button[0].click().run()
+
+
+def result_table(app):
+    return app.dataframe[0].value
 
 
 def test_demo_runs_end_to_end(demo_config):
-    app = AppTest.from_file(str(APP), default_timeout=30).run()
+    app = start()
     assert not app.exception
-    assert app.selectbox[2].options == ["mock"]  # no API key -> only the mock model is offered
+    assert app.selectbox[0].options == ["First example", "Story 200"]  # the label, or the article title
+    assert app.selectbox[1].options == ["mock"]  # no API key -> only the mock model is offered
+    assert any("Compare the bars." in box.value for box in app.info)
+    assert "embedding" in app.multiselect[0].value
+    assert "LLMLingua-2" not in app.multiselect[0].options  # slow, and no saved answer to show for it
 
-    app.selectbox[1].select("trunc_head")
-    app.button[0].click().run()
+    app = press_run(app)
     assert not app.exception and not app.error
-    assert len(app.metric) == 4
-    assert "of" in app.metric[0].value
+    table = result_table(app)
+    assert list(table["Method"]) == [demo.label(m) for m in FAST]
+    assert set(table["Source"]) == {"Live"}
+    assert table["Passage tokens"][0].endswith("(100%)") and "(2" in table["Passage tokens"][1]
     assert any("Mock answer model" in w.value for w in app.warning)
+    bars = [m.value for m in app.markdown if m.value.startswith("<div style='position:relative")]
+    assert len(bars) == 3 and all("left:" in bar for bar in bars)  # one map per method, each with kept text
+    assert any(s.label.startswith("Finished in") for s in app.status)
 
 
 def test_demo_reports_missing_data(demo_config, tmp_path):
     config = yaml.safe_load(demo_config.read_text())
     config["data_dir"] = str(tmp_path / "nowhere")
     demo_config.write_text(yaml.safe_dump(config))
-    app = AppTest.from_file(str(APP), default_timeout=30).run()
+    app = start()
     assert not app.exception
     assert any("Data not found" in e.value for e in app.error)
+    assert any("download_data.py" in i.value for i in app.info)
+
+
+def test_run_needs_a_method(demo_config):
+    app = press_run(start(), methods=[])
+    assert not app.exception
+    assert any("Pick at least one method" in w.value for w in app.warning)
+
+
+def test_api_model_shows_cost_and_time(with_api_model):
+    app = start()
+    assert app.selectbox[1].options == ["haiku", "mock"]
+    app = press_run(app)
+    assert not app.exception and not app.error and not app.warning
+    table = result_table(app)
+    assert all(cost.startswith("$") for cost in table["Cost per 1,000"])
+    assert all(t.endswith(" s") for t in table["Answer time"])
+    headline = next(m.value for m in app.markdown if "methods answered correctly" in m.value)
+    assert headline.startswith("**3 of 3") and "cheapest correct method" in headline
+    backups = list((with_api_model.parent / "results" / "demo_backup").glob("*.json"))
+    assert len(backups) == 3  # every live run with a real model is kept as a backup
+
+
+def test_one_failing_method_does_not_stop_the_others(demo_config, monkeypatch):
+    real = demo.compress_live
+
+    def flaky(compressor, sample, ratio, include_options):
+        if compressor.name == "bm25":
+            raise RuntimeError("model file is damaged")
+        return real(compressor, sample, ratio, include_options)
+
+    monkeypatch.setattr(demo, "compress_live", flaky)
+    app = press_run(start())
+    assert not app.exception
+    table = result_table(app)
+    assert list(table["Source"]) == ["Live", "Live", "Failed"]
+    assert table["Answer"][2] == "no result"
+    assert any("BM25 chunk selection" in e.value and "model file is damaged" in e.value for e in app.error)
+    assert any("1 method(s) failed" in s.label for s in app.status)
+
+
+def test_failed_api_call_shows_the_backup_and_says_so(with_api_model, tmp_path, monkeypatch):
+    # An earlier live run of head truncation was saved; now every API call fails.
+    config = yaml.safe_load(with_api_model.read_text())
+    article = next(a for a in load_quality("train", config["data_dir"]) if a.article_id == "100")
+    sample = demo.Sample(article, next(q for q in article.questions if q.question_id == QUESTION), "x", "")
+    compressed = demo.compress_live(get_compressor("trunc_head"), sample, 0.25, False)
+    answer = demo.answer_live(StubAnswerer(), sample, compressed)
+    demo.save_backup(demo.backup_path(tmp_path / "results", QUESTION, "trunc_head", 0.25, "haiku"), compressed, answer)
+
+    class APIConnectionError(Exception):
+        pass
+
+    monkeypatch.setattr(demo, "answer_all", lambda answerer, sample, compressed, **kwargs: {m: APIConnectionError() for m in compressed})
+    app = press_run(start(), methods=["trunc_head", "bm25"])
+    assert not app.exception
+    table = result_table(app)
+    assert table["Source"][0].startswith("Backup of a live run (20") and table["Answer"][0].endswith("correct")
+    assert table["Source"][1] == "Failed"
+    assert any("could not run live" in w.value and "Could not reach the Anthropic API" in w.value for w in app.warning)
+    assert any("Could not reach the Anthropic API" in e.value for e in app.error)
+
+
+def test_slow_method_shows_its_saved_evaluation_answer(with_api_model, tmp_path):
+    write_eval(tmp_path, "llmlingua2", 0.25)
+    write_eval(tmp_path, "trunc_head", 0.25, correct=False)
+    app = start()
+    assert "LLMLingua-2" in app.multiselect[0].options  # offered because a saved answer exists
+    app = press_run(app, methods=["trunc_head", "llmlingua2"])
+    assert not app.exception and not app.error
+    table = result_table(app)
+    assert list(table["Source"]) == ["Live", "Saved (evaluation run)"]
+    assert table["Answer time"][1] == "not timed"
+    assert table["Evaluation run"][0].endswith("wrong") and table["Evaluation run"][1] == ""
+    assert any("the passage was not saved" in c.value for c in app.caption)
+
+
+def test_whole_dev_set_tab_lists_the_saved_methods(demo_config, tmp_path):
+    app = start()
+    assert any("No saved evaluation run" in i.value for i in app.info)
+    write_eval(tmp_path, "bm25", 0.25)
+    write_eval(tmp_path, "trunc_head", 0.25, correct=False)
+    write_eval(tmp_path, "bm25", 0.5)
+    write_eval(tmp_path, "full", 1.0)
+    st.cache_data.clear()
+    st.cache_resource.clear()
+    app = start()
+    table = app.dataframe[0].value
+    assert list(table["Method"]) == [demo.label("full"), demo.label("bm25"), demo.label("trunc_head")]
+    assert list(table["Accuracy"]) == [100.0, 100.0, 0.0]

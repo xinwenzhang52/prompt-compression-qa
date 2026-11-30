@@ -9,8 +9,11 @@ PLANNED = {
     "llmlingua2", "longllmlingua", "selective_context", "hybrid",
 }
 RATIOS = (0.25, 0.5, 0.75)
-# The LLMLingua methods need real model weights and are exercised in pilot runs.
-OFFLINE_METHODS = [name for name in implemented() if name not in {"llmlingua2", "longllmlingua", "llm_summary"}]
+# The LLMLingua methods (including `custom`, which is built on LLMLingua-2) need real model
+# weights and are exercised in pilot runs.
+OFFLINE_METHODS = [
+    name for name in implemented() if name not in {"llmlingua2", "longllmlingua", "llm_summary", "custom"}
+]
 
 
 def test_registry_lists_all_planned_methods():

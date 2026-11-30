@@ -23,7 +23,7 @@ separately. The demo runs the same code as the experiments.
 | No passage (question and options only) | `no_passage` | evaluation | done |
 | Head / tail / head+tail truncation | `trunc_head`, `trunc_tail`, `trunc_headtail` | evaluation | done |
 | BM25 chunk selection | `bm25`, `bm25_fixed` | retrieval + demo | done |
-| Embedding chunk selection | `embedding`, `embedding_fixed` | retrieval + demo | written; not yet run with the real embedding model |
+| Embedding chunk selection | `embedding`, `embedding_fixed` | retrieval + demo | done |
 | LLMLingua-2 | `llmlingua2` | neural compressors | to do |
 | LongLLMLingua | `longllmlingua` | neural compressors | to do |
 | Selective Context (token-level GPT-2) | `selective_context` | neural compressors | done |
@@ -177,11 +177,17 @@ Rows with model `mock` are pipeline checks, not results.
 ## Run the demo
 
 ```bash
-streamlit run demo/app.py
+streamlit run demo/app.py        # the page
+python demo/preflight.py         # check everything before presenting
 ```
 
-Pick a question, a method, and how many tokens to keep, then press **Run**. Without
-`ANTHROPIC_API_KEY` the demo offers only the mock answer model and says so on the page.
+Pick a question, how many tokens to keep, and the methods to compare, then press **Run**.
+The page runs the real pipeline and shows the answers side by side with the tokens sent,
+the cost, the time, and a map of which parts of the article each method kept. Each row
+says whether it was run live or read from the saved evaluation run. Without
+`ANTHROPIC_API_KEY` the page offers only the mock answer model and says so.
+
+`demo/README.md` has a three-minute script and what to do if something fails.
 
 ## Question sets
 
