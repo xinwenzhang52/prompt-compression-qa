@@ -39,7 +39,7 @@ FAMILY_COLORS = {
     "llmlingua2": "#f2a600",
     "longllmlingua": "#ee7fac",
     "selective_context": "#008a17",
-    "summary": "#008a17",
+    "llm_summary": "#b34380",
     "hybrid": "#6a4ce2",
 }
 INK, INK_SECONDARY, GRID, AXIS = "#191919", "#666666", "#e7e7e7", "#c2c2c2"

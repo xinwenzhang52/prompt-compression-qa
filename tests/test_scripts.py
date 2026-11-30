@@ -1,8 +1,10 @@
 """The experiment scripts, run end to end on synthetic data with the mock model."""
+import csv
 import json
 import runpy
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -60,6 +62,173 @@ def test_compress_answer_evaluate(config_path, tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "bm25" in out and "v2" in out
     assert (results / "summary_pilot.csv").read_text().count("\n") == 3  # header + two ratios
+
+
+def test_llm_summary_resumes_and_counts_both_api_costs(config_path, tmp_path, monkeypatch):
+    import anthropic
+
+    config = yaml.safe_load(config_path.read_text())
+    model = {"id": "test-claude", "input_usd_per_mtok": 1, "output_usd_per_mtok": 2}
+    config["answer"]["models"]["haiku"] = model
+    config["method_params"] = {"llm_summary": {"model": model, "expansion_retries": 1}}
+    config_path.write_text(yaml.safe_dump(config))
+    requests = []
+
+    def fake_create(**request):
+        requests.append(request)
+        summarizing = "Summarize the article" in request["system"]
+        if summarizing and len(requests) == 2:
+            return SimpleNamespace(stop_reason="refusal", content=[])
+        text = "relevant facts " * 200 if summarizing else "A"
+        return SimpleNamespace(
+            content=[SimpleNamespace(type="text", text=text)],
+            usage=SimpleNamespace(input_tokens=100, output_tokens=10),
+            model="test-claude",
+            stop_reason="end_turn",
+        )
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setattr(anthropic, "Anthropic", lambda **_: SimpleNamespace(
+        messages=SimpleNamespace(create=fake_create)
+    ))
+    args = ("--method", "llm_summary", "--ratios", "0.25")
+    compress_args = (*args, "--limit", "2", "--workers", "2")
+    results = tmp_path / "results"
+    compressed_path = results / "compressed/pilot/llm_summary_r0.25.jsonl"
+    code = run("run_compress.py", *compress_args, monkeypatch=monkeypatch, config=config_path)
+    assert "1 compressions failed" in code and "stop reason: refusal" in code
+    first, = lines(compressed_path)
+    assert run("run_compress.py", *compress_args, monkeypatch=monkeypatch, config=config_path) == 0
+    compressed = lines(compressed_path)
+    assert len(compressed) == 2 and compressed[0] == first and len(requests) == 3
+    assert compressed[0]["question_id"] != compressed[1]["question_id"]
+    assert compressed[0]["query"] in requests[0]["messages"][0]["content"]
+    assert all(r["output_tokens"] == r["target_tokens"] for r in compressed)
+    assert first["meta"]["summary_clipped"] and first["meta"]["summary_api_input_tokens"] == 100
+    assert first["meta"]["summary_attempts"] == 1 and first["meta"]["summary_target_met"]
+    assert first["aux_cost_usd"] == pytest.approx(0.00012)
+    config["query_includes_options"] = True
+    config_path.write_text(yaml.safe_dump(config))
+    assert "settings" in run("run_compress.py", *compress_args, monkeypatch=monkeypatch, config=config_path)
+    assert len(requests) == 3
+
+    assert run("run_answer.py", *args, "--model", "haiku", monkeypatch=monkeypatch, config=config_path) == 0
+    answers = lines(results / "answers/pilot/haiku_v2/llm_summary_r0.25.jsonl")
+    assert len(answers) == 2 and all(a["correct"] == (a["gold"] == "A") for a in answers)
+    assert all(a["answer_cost_usd"] == pytest.approx(0.00012) for a in answers)
+    assert run("evaluate.py", monkeypatch=monkeypatch, config=config_path) == 0
+    with (results / "summary_pilot.csv").open(newline="") as f:
+        summary, = csv.DictReader(f)
+    assert int(summary["n_questions"]) == 2
+    assert float(summary["mean_total_cost_usd"]) == pytest.approx(0.00024)
+
+
+def test_llm_summary_expands_a_short_draft_and_combines_usage():
+    from pcqa.compressors.llm_summary import QuestionFocusedSummary
+    from pcqa.tokens import RegexTokenizer
+
+    replies = iter(("brief", "relevant detail " * 11))
+    requests = []
+
+    def fake_create(**request):
+        requests.append(request)
+        return SimpleNamespace(
+            content=[SimpleNamespace(type="text", text=next(replies))],
+            usage=SimpleNamespace(input_tokens=100, output_tokens=10),
+            model="test-claude",
+            stop_reason="end_turn",
+        )
+
+    compressor = QuestionFocusedSummary(
+        tokenizer=RegexTokenizer(),
+        model={"id": "test-claude", "input_usd_per_mtok": 1, "output_usd_per_mtok": 2},
+        minimum_target_fraction=0.8,
+        expansion_retries=1,
+        client=SimpleNamespace(messages=SimpleNamespace(create=fake_create)),
+    )
+    result = compressor.compress("article " * 100, "What matters?", 0.25)
+
+    assert len(requests) == 2
+    assert "between 20 and 25" in requests[0]["messages"][0]["content"]
+    assert "previous draft was only 1" in requests[1]["messages"][0]["content"]
+    assert result.output_tokens == 22 and result.target_tokens == 25
+    assert result.meta["summary_attempts"] == 2
+    assert result.meta["summary_target_met"]
+    assert result.meta["summary_api_input_tokens"] == 200
+    assert result.meta["summary_api_output_tokens"] == 20
+    assert result.aux_cost_usd == pytest.approx(0.00024)
+
+
+def test_llm_summary_fills_a_short_draft_from_relevant_source_text():
+    from pcqa.compressors.llm_summary import QuestionFocusedSummary
+    from pcqa.tokens import RegexTokenizer
+
+    replies = iter(("brief", "brief"))
+
+    def fake_create(**request):
+        return SimpleNamespace(
+            content=[SimpleNamespace(type="text", text=next(replies))],
+            usage=SimpleNamespace(input_tokens=100, output_tokens=1),
+            model="test-claude",
+            stop_reason="end_turn",
+        )
+
+    compressor = QuestionFocusedSummary(
+        tokenizer=RegexTokenizer(),
+        model={"id": "test-claude", "input_usd_per_mtok": 1, "output_usd_per_mtok": 2},
+        minimum_target_fraction=0.8,
+        expansion_retries=1,
+        client=SimpleNamespace(messages=SimpleNamespace(create=fake_create)),
+    )
+    result = compressor.compress("article " * 100, "What article details matter?", 0.5)
+
+    assert result.output_tokens == 40  # 80% of the 50-token target
+    assert result.meta["summary_target_met"]
+    assert result.meta["fallback_fill_used"]
+    assert result.meta["fallback_fill_tokens"] == 39
+    assert result.meta["fallback_fill_sentences"] == 1
+
+
+def test_llm_summary_splits_long_articles_and_allocates_the_full_budget():
+    import re
+
+    from pcqa.compressors.llm_summary import QuestionFocusedSummary
+    from pcqa.tokens import RegexTokenizer
+
+    requests = []
+
+    def fake_create(**request):
+        requests.append(request)
+        prompt = request["messages"][0]["content"]
+        target = int(re.search(r"between \d+ and (\d+)", prompt).group(1))
+        return SimpleNamespace(
+            content=[SimpleNamespace(type="text", text="detail " * target)],
+            usage=SimpleNamespace(input_tokens=100, output_tokens=target),
+            model="test-claude",
+            stop_reason="end_turn",
+        )
+
+    sentence = "One two three four five six seven eight nine ten."
+    compressor = QuestionFocusedSummary(
+        tokenizer=RegexTokenizer(),
+        model={"id": "test-claude", "input_usd_per_mtok": 1, "output_usd_per_mtok": 2},
+        minimum_target_fraction=0.8,
+        chunk_tokens=35,
+        client=SimpleNamespace(messages=SimpleNamespace(create=fake_create)),
+    )
+    result = compressor.compress(" ".join([sentence] * 12), "What matters?", 0.5)
+
+    assert result.meta["summary_chunks"] > 1
+    assert len(requests) == result.meta["summary_chunks"]
+    assert sum(chunk["target_tokens"] for chunk in result.meta["summary_chunk_details"]) == result.target_tokens
+    assert result.output_tokens == result.target_tokens
+    assert result.meta["summary_target_met"]
+    assert all(chunk["target_met"] for chunk in result.meta["summary_chunk_details"])
+
+
+def test_run_all_mock_does_not_start_api_compression(config_path, monkeypatch):
+    assert run("run_all.py", "--methods", "llm_summary", "--model", "mock",
+               monkeypatch=monkeypatch, config=config_path) == 2
 
 
 def test_failed_calls_are_reported_and_retried_on_the_next_run(config_path, tmp_path, monkeypatch, capsys):

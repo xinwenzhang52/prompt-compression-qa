@@ -47,12 +47,20 @@ answer:
   effort: null               # sent as output_config.effort; null = API default
   temperature: null          # leave null: Haiku 5.5 rejects sampling parameters
   models:
-    haiku:
+    haiku: &haiku_model
       id: claude-haiku-5-5
       # USD per million tokens for prompts up to 100,000 tokens. From the official pricing
       # page (platform.claude.com/docs/en/about-claude/pricing), checked 2026-11-24.
       input_usd_per_mtok: 0.10
       output_usd_per_mtok: 0.50
+
+method_params:
+  llm_summary:
+    model: *haiku_model
+    minimum_target_fraction: 1.0
+    chunk_tokens: 2000
+    # Keep API cost bounded: short drafts use the extractive fallback instead of another API call.
+    expansion_retries: 0
 
 bootstrap:
   n_resamples: 2000

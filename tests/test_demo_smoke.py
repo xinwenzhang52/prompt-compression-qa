@@ -28,7 +28,8 @@ def demo_config(tmp_path, quality_dir, monkeypatch):
     path = tmp_path / "config.yaml"
     path.write_text(yaml.safe_dump(config))
     monkeypatch.setenv("PCQA_CONFIG", str(path))
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    # Keep the smoke test independent of a developer's ignored project .env file.
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
     return path
 
 
