@@ -21,19 +21,19 @@ separately. The demo runs the same code as the experiments.
 |---|---|---|---|
 | Full article (no compression) | `full` | evaluation | done |
 | No passage (question and options only) | `no_passage` | evaluation | done |
-| Head / tail / head+tail truncation | `trunc_head`, `trunc_tail`, `trunc_headtail` | evaluation | done |
+| Head / tail / head+tail truncation | `trunc_head`, `trunc_tail`, `trunc_headtail` | evaluation | Implemented; head dev evaluation complete, tail and head+tail evaluation pending |
 | BM25 chunk selection | `bm25`, `bm25_fixed` | retrieval + demo | done |
 | Embedding chunk selection | `embedding`, `embedding_fixed` | retrieval + demo | written; not yet run with the real embedding model |
 | LLMLingua-2 | `llmlingua2` | neural compressors | to do |
 | LongLLMLingua | `longllmlingua` | neural compressors | to do |
-| Selective Context (token-level GPT-2) | `selective_context` | neural compressors | Implemented; 25% pilot compression complete (50/50) |
+| Selective Context (token-level GPT-2) | `selective_context` | neural compressors | done |
 | Hybrid (retrieval, then LLMLingua-2) | `hybrid` | neural compressors | Implemented; 25% pilot compression complete (50/50) |
+| Question-focused LLM summarization | `llm_summary` | neural compressors | done; Claude Haiku 5.5 compression and QA, 25/50/75% eval complete (2,086/2,086 each) |
 
 `*_fixed` uses fixed-length chunks; the plain name uses sentence/paragraph-aligned
 chunks. Comparing the two is the chunking ablation.
 
-Results so far are pilot runs only (50 train questions); see `results/`. The held-out
-evaluation on dev has not been run.
+See `results/` for the saved pilot and dev runs. Coverage varies by method and retention target.
 
 ## Setup
 
@@ -49,7 +49,7 @@ python -m pytest                         # needs no data, no internet, no API ke
 
 ## Run the pipeline
 
-Check the pipeline without an API key (`--model mock` makes no API call):
+Check the pipeline without an API key using local compression and the mock answer model:
 
 ```bash
 python experiments/run_compress.py --method trunc_head --set pilot
@@ -82,6 +82,50 @@ try embedding retrieval instead. The output records both budgets and measures th
 combined compression time.
 
 `run_answer.py` can be re-run safely; it skips questions that already have an answer.
+
+### Evaluate truncation and question-focused summaries
+
+Truncation runs locally. For `llm_summary`, Claude reads each original article and
+question and writes a summary within the shared token budget. The answer model
+gets only the resulting passage, the question, and the options. Both API stages
+use `ANTHROPIC_API_KEY`. Summarization and answering usage are recorded separately
+and both costs count toward the end-to-end total.
+
+The final summarizer uses Claude Haiku 5.5 (`claude-haiku-5-5`) for compression.
+It splits long articles into sentence-aligned sections of about 2,000 `cl100k_base`
+tokens, allocates the requested retention budget across sections, and makes one
+summary call per section. If a draft is short, it fills the remaining budget with
+source sentences that overlap with the question; this avoids extra expansion calls
+and is recorded as `fallback_fill` in the metadata. The answer stage also uses
+Claude Haiku 5.5, and compression and answering costs are recorded separately.
+
+With a funded key, check the summarizer on three pilot questions at 25%:
+
+```bash
+python experiments/run_compress.py --method llm_summary --set pilot --ratios 0.25 --limit 3 --tag single-call-target-25
+python experiments/run_answer.py --method llm_summary-single-call-target-25 --set pilot --ratios 0.25 --limit 3 --model haiku
+```
+
+For a 25% dev comparison, the repo already contains answers for `trunc_head`.
+Generate any missing truncation files with `run_compress.py --method trunc_tail
+--set eval --ratios 0.25` and the same command for `trunc_headtail`. Then use
+the same 2,086 questions and answer model for the remaining methods:
+
+```bash
+python experiments/run_compress.py --method llm_summary --set eval --ratios 0.25
+for method in trunc_tail trunc_headtail llm_summary; do
+  python experiments/run_answer.py --method "$method" --set eval --ratios 0.25 --model haiku || break
+done
+python experiments/evaluate.py --set eval
+python experiments/analyze.py --set eval --model haiku
+```
+
+Summary compression saves one question at a time. Rerun the same command to
+resume. Run one compression process per output file, and use a new `--tag` when
+changing the summarizer settings. Omit `--ratios 0.25` from the compression and
+answer commands to sweep all three retention targets.
+
+### Batch runs and analysis
 
 Several methods, all ratios, baselines, and the summary with one command:
 

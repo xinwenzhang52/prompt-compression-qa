@@ -19,11 +19,13 @@ _MODULES = (
     "pcqa.compressors.longllmlingua",
     "pcqa.compressors.selective_context",
     "pcqa.compressors.hybrid",
+    "pcqa.compressors.llm_summary",
 )
 
 
 # Methods that are not swept over the retention ratios: they run once, at this ratio.
 FIXED_RATIOS = {"full": 1.0, "no_passage": 0.0}
+API_COMPRESSION_METHODS = frozenset({"llm_summary"})
 
 
 def register(cls: type[Compressor]) -> type[Compressor]:
@@ -60,4 +62,5 @@ def get_compressor(name: str, **kwargs) -> Compressor:
     return _REGISTRY[name](**kwargs)
 
 
-__all__ = ["Compressor", "FIXED_RATIOS", "register", "available", "implemented", "get_compressor"]
+__all__ = ["API_COMPRESSION_METHODS", "Compressor", "FIXED_RATIOS",
+           "register", "available", "implemented", "get_compressor"]
