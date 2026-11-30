@@ -21,7 +21,7 @@ separately. The demo runs the same code as the experiments.
 |---|---|---|---|
 | Full article (no compression) | `full` | evaluation | done |
 | No passage (question and options only) | `no_passage` | evaluation | done |
-| Head / tail / head+tail truncation | `trunc_head`, `trunc_tail`, `trunc_headtail` | evaluation | Implemented; `trunc_head` and `trunc_tail` dev evaluation complete (25/50/75); `trunc_headtail` evaluation pending |
+| Head / tail / head+tail truncation | `trunc_head`, `trunc_tail`, `trunc_headtail` | evaluation | done |
 | BM25 chunk selection | `bm25`, `bm25_fixed` | retrieval + demo | done |
 | Embedding chunk selection | `embedding`, `embedding_fixed` | retrieval + demo | written; not yet run with the real embedding model |
 | LLMLingua-2 | `llmlingua2` | neural compressors | to do |
