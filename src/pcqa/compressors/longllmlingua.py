@@ -24,6 +24,37 @@ from pcqa.compressors.retrieval import sentence_chunks
 from pcqa.types import CompressionOutput
 
 
+class _LegacyCacheModel:
+    """Lets llmlingua 0.2.2 work with transformers 5.
+
+    llmlingua reads and trims the model's key-value cache as a list of [key, value] pairs,
+    one per layer. transformers 5 returns a Cache object instead and no longer accepts the
+    list, so LongLLMLingua failed on any article longer than one step ("too many values to
+    unpack"). This wrapper converts the cache in both directions and passes everything else
+    through. With an older transformers, whose cache has no `layers`, it changes nothing.
+    """
+
+    def __init__(self, model):
+        self._model = model
+
+    def __getattr__(self, name):
+        return getattr(self._model, name)
+
+    def __call__(self, *args, past_key_values=None, **kwargs):
+        if past_key_values is not None and not hasattr(past_key_values, "layers"):
+            from transformers import DynamicCache
+
+            if hasattr(DynamicCache, "from_legacy_cache"):  # transformers 4 takes the list as it is
+                pass
+            else:
+                past_key_values = DynamicCache(ddp_cache_data=[(k, v) for k, v in past_key_values])
+        response = self._model(*args, past_key_values=past_key_values, **kwargs)
+        cache = getattr(response, "past_key_values", None)
+        if cache is not None and hasattr(cache, "layers"):
+            response.past_key_values = [[layer.keys, layer.values] for layer in cache.layers]
+        return response
+
+
 @register
 class LongLLMLingua(Compressor):
     name = "longllmlingua"
@@ -35,7 +66,7 @@ class LongLLMLingua(Compressor):
         import torch
         from llmlingua import PromptCompressor
 
-        self.device = "mps" if torch.backends.mps.is_available() else "cpu"
+        self.device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
         self.model = PromptCompressor(
             model_name=self.model_name,
             device_map=self.device,
@@ -44,6 +75,7 @@ class LongLLMLingua(Compressor):
                 "torch_dtype": torch.float32,
             },
         )
+        self.model.model = _LegacyCacheModel(self.model.model)
 
     def _compress(
         self, document: str, question: str, target_tokens: int
