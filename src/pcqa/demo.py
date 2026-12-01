@@ -97,6 +97,64 @@ def effective_ratio(method: str, ratio: float) -> float:
     return FIXED_RATIOS.get(method, ratio)
 
 
+# ------------------------------------------------- what a method needs to run live here
+
+_EMBEDDING = {"packages": ("sentence_transformers",), "models": ("sentence-transformers/all-MiniLM-L6-v2",)}
+_LLMLINGUA2 = "microsoft/llmlingua-2-xlm-roberta-large-meetingbank"
+# Python packages and Hugging Face models each method loads when it runs. The model names
+# repeat the defaults in src/pcqa/compressors; tests check that the two agree.
+LIVE_NEEDS = {
+    "embedding": _EMBEDDING,
+    "embedding_fixed": _EMBEDDING,
+    "selective_context": {"packages": ("torch", "transformers"), "models": ("openai-community/gpt2",)},
+    "llmlingua2": {"packages": ("torch", "llmlingua"), "models": (_LLMLINGUA2,)},
+    "custom": {"packages": ("torch", "transformers", "llmlingua"), "models": (_LLMLINGUA2, _EMBEDDING["models"][0])},
+    "hybrid": {"packages": ("torch", "llmlingua"), "models": (_LLMLINGUA2,)},
+    "longllmlingua": {"packages": ("torch", "llmlingua"), "models": ("TinyLlama/TinyLlama-1.1B-Chat-v1.0",)},
+    "llm_summary": {"packages": ("anthropic",), "models": (), "api_key": True},
+}
+MODEL_SIZE_GB = {
+    "sentence-transformers/all-MiniLM-L6-v2": 0.1,
+    "openai-community/gpt2": 0.5,
+    _LLMLINGUA2: 2.2,
+    "TinyLlama/TinyLlama-1.1B-Chat-v1.0": 2.2,
+}
+
+
+def model_is_downloaded(model: str) -> bool:
+    """True if the model's weights are in the local Hugging Face cache."""
+    try:
+        from huggingface_hub import try_to_load_from_cache
+    except ImportError:
+        return False
+    return any(isinstance(try_to_load_from_cache(model, name), str) for name in ("model.safetensors", "pytorch_model.bin"))
+
+
+def readiness(method: str, has_key: bool) -> tuple[str, str]:
+    """Can `method` run live on this machine right now?
+
+    Returns a state and a sentence: "ready"; "download" (it will run, but first downloads
+    a model); "missing" (a package or the API key is not there, so it cannot run).
+    """
+    from importlib.util import find_spec
+
+    needs = LIVE_NEEDS.get(method)
+    if needs is None:
+        return "ready", "Ready. Needs no model."
+    missing = [p for p in needs["packages"] if find_spec(p) is None]
+    if missing:
+        return "missing", f"Missing package: {', '.join(missing)}. Run: pip install -r requirements.txt"
+    if needs.get("api_key") and not has_key:
+        return "missing", "Needs ANTHROPIC_API_KEY in .env (this method calls the API to compress)."
+    to_download = [m for m in needs["models"] if not model_is_downloaded(m)]
+    if to_download:
+        size = sum(MODEL_SIZE_GB.get(m, 0.0) for m in to_download)
+        return "download", f"Will download {', '.join(to_download)} (about {size:.1f} GB) the first time it runs."
+    if needs.get("api_key"):
+        return "ready", "Ready. Calls the API to compress: about 10 to 20 seconds and a small cost per run."
+    return "ready", "Ready. Model is downloaded."
+
+
 # ----------------------------------------------------------------------------- samples
 
 @dataclass(frozen=True)
@@ -225,12 +283,13 @@ def answer_all(
         return dict(zip(compressed, pool.map(ask, compressed.items())))
 
 
-def limit_waiting(answerer, timeout_s: float = API_TIMEOUT_S):
-    """Make an API answerer give up after `timeout_s` instead of waiting for minutes."""
-    client = getattr(answerer, "client", None)
+def limit_waiting(target, timeout_s: float = API_TIMEOUT_S):
+    """Make anything that holds an API client (an answerer, or a compressor that calls the
+    API) give up after `timeout_s` and one retry, instead of waiting for minutes."""
+    client = getattr(target, "client", None)
     if client is not None and hasattr(client, "with_options"):
-        answerer.client = client.with_options(timeout=timeout_s)
-    return answerer
+        target.client = client.with_options(timeout=timeout_s, max_retries=1)
+    return target
 
 
 def total_cost(answer: dict) -> float | None:
@@ -349,3 +408,84 @@ def kept_spans(article_text: str, compressed_text: str) -> tuple[list[tuple[floa
 
 def needs_api(method: str) -> bool:
     return method in API_COMPRESSION_METHODS
+
+
+_WORD = re.compile(r"\w+|[^\w\s]")
+
+
+def kept_density(
+    article_text: str, compressed_text: str, bins: int = 100, gap: int = 20
+) -> tuple[list[float], float]:
+    """For methods that delete words inside sentences: how much of each part of the article is left.
+
+    Lines the words of `compressed_text` up with the article, in order, and returns the
+    share of words kept in each of `bins` equal parts of the article, plus the share of
+    the compressed words that could be lined up. A low share means the text was rewritten
+    rather than cut down (a summary), and a map would mislead.
+
+    A word is lined up with an occurrence in the article only if the words after it follow
+    there too, each at most `gap` words on: two of them for a small step, three when the
+    step skips more than `gap` words. Requiring this keeps a common word such as "the"
+    from being matched in the wrong place, which would throw off everything after it.
+    Each paragraph of the compressed text is lined up on its own, and a word that is not
+    found further on is looked for earlier in the article, so text that a method put in a
+    different order is still found.
+    """
+    from bisect import bisect_left, bisect_right
+
+    article = _WORD.findall(article_text)
+    if not article:
+        return [], 0.0
+    where: dict[str, list[int]] = {}
+    for index, word in enumerate(article):
+        where.setdefault(word, []).append(index)
+
+    def follows(at: int, words: list[str]) -> bool:
+        for word in words:
+            seen = where.get(word)
+            if not seen:
+                return False
+            nxt = bisect_right(seen, at)
+            if nxt == len(seen) or seen[nxt] - at > gap:
+                return False
+            at = seen[nxt]
+        return True
+
+    kept: set[int] = set()
+    total = 0
+    for piece in _PIECE_BREAK.split(compressed_text):
+        words = _WORD.findall(piece)
+        total += len(words)
+        cursor = 0
+        for k, word in enumerate(words):
+            seen = where.get(word)
+            if not seen:
+                continue
+            first = bisect_left(seen, cursor)
+            for at in seen[first : first + 40]:
+                step_is_small = k > 0 and at - cursor <= gap
+                ahead = words[k + 1 : k + (3 if step_is_small else 4)]
+                # The last words of a piece have nothing after them to check; take them only nearby.
+                if follows(at, ahead) if len(ahead) >= 2 else step_is_small:
+                    kept.add(at)
+                    cursor = at + 1
+                    break
+            else:
+                # Not found further on. A method may put a later part of the article first
+                # (LongLLMLingua orders what it keeps by relevance), so look before the cursor.
+                ahead = words[k + 1 : k + 4]
+                if len(ahead) == 3:
+                    for at in seen[:first][:40]:
+                        if at not in kept and follows(at, ahead):
+                            kept.add(at)
+                            cursor = at + 1
+                            break
+    if not total:
+        return [0.0] * bins, 0.0
+    counts = [0] * bins
+    sizes = [0] * bins
+    for index in range(len(article)):
+        sizes[index * bins // len(article)] += 1
+    for index in kept:
+        counts[index * bins // len(article)] += 1
+    return [c / n if n else 0.0 for c, n in zip(counts, sizes)], len(kept) / total

@@ -46,6 +46,50 @@ the day before, and again on the network you will present on.
 6. **If there is time:** add LLMLingua-2 or the LLM summary to the methods. They show
    their saved evaluation answer for the same question, marked as saved.
 
+## Running the slow methods live (for teammates)
+
+The fast methods run live on any machine. The methods below load a large model or call
+the API to compress, so by default the page shows their saved evaluation answer. To run
+them live on a machine that can, turn on **Run slow methods live** in the sidebar and
+pick them under "Methods to compare".
+
+| Method | Needs | First run downloads | Compression time per question |
+|---|---|---|---|
+| Selective Context | `torch`, `transformers` | GPT-2, about 0.5 GB | about 8 s |
+| LLMLingua-2 | `torch`, `llmlingua` | about 2.2 GB | about 11 s |
+| Hybrid (BM25, then LLMLingua-2) | `torch`, `llmlingua` | the LLMLingua-2 model | about 6 s |
+| Custom (embeddings + LLMLingua-2) | `torch`, `transformers`, `llmlingua` | the LLMLingua-2 model and a 0.1 GB embedding model | 15 to 30 s |
+| LongLLMLingua | `torch`, `llmlingua` | TinyLlama, about 2.2 GB | about 2 minutes |
+| LLM summary | `ANTHROPIC_API_KEY` | nothing | 10 to 20 s, and it costs more than sending the full article |
+
+The times were measured on a 2-core machine with no GPU, on the 2,800-token sample
+article; a laptop with a GPU is faster. All packages are in `requirements.txt`.
+
+Memory: each selected method loads its own copy of its model and keeps it until the
+page is stopped. LLMLingua-2, Hybrid, and Custom take 2 to 3 GB each, and LongLLMLingua
+4 to 5 GB. Select the slow methods you want to show, not all of them at once.
+
+Steps on your machine:
+
+1. `git pull`, then `pip install -r requirements.txt`.
+2. Make sure `data/raw/` has the QuALITY files (`python experiments/download_data.py`)
+   and `.env` has your `ANTHROPIC_API_KEY`.
+3. `streamlit run demo/app.py`.
+4. Open **Setup check** at the bottom of the sidebar. It lists every method and says
+   whether it is ready, will download a model first, or is missing a package.
+5. Turn on **Run slow methods live** and select your methods. If a selected method still
+   has to download a model, the sidebar says so, with the size, before you press Run.
+6. Press **Run** once before presenting: the first run loads the model, later runs are faster.
+7. Check your methods the same way as the defaults:
+   `python demo/preflight.py --methods full bm25 llmlingua2 custom` (use your method names).
+
+If a slow method fails while it runs live (a missing package, no disk space for the
+model, no memory), the page shows its saved evaluation answer instead and says why.
+
+For these methods the map of kept text is drawn in shades: they remove words inside
+sentences, so each part of the bar is as strong as the share of its words that was
+kept. The LLM summary rewrites the text, so it has no map.
+
 ## What is live and what is saved
 
 Every row in the result table has a **Source**:

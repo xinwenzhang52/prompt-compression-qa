@@ -66,6 +66,94 @@ def test_kept_spans_merges_neighbors_and_handles_reordered_pieces():
     assert len(spans) == 2 and spans[1][1] == 1.0 and 0.8 < share < 1.0
 
 
+def varied_prose(n_words: int = 3000, seed: int = 0) -> str:
+    """Text like real prose for this purpose: a few common words everywhere, many rarer ones."""
+    import random
+
+    rng = random.Random(seed)
+    common = "the of and a to in is that it was he for on with as his at by she had".split()
+    return " ".join(rng.choice(common) if rng.random() < 0.45 else f"term{rng.randrange(1500)}" for _ in range(n_words))
+
+
+def test_kept_density_follows_text_with_words_removed():
+    text = varied_prose()
+    words = text.split()
+    # Every fourth word of the whole article: all of it is thinned evenly.
+    density, lined_up = demo.kept_density(text, " ".join(words[::4]), bins=10)
+    assert lined_up > 0.95 and len(density) == 10
+    assert all(0.2 < share < 0.3 for share in density)
+    # Words removed only from the last third; the rest is dropped. The common words at the
+    # start of that stretch must not be matched near the start of the article.
+    density, lined_up = demo.kept_density(text, " ".join(words[2000::2]), bins=9)
+    assert lined_up > 0.95
+    assert all(share == 0 for share in density[:6]) and all(share > 0.4 for share in density[-3:])
+    # Whole stretches are lined up too.
+    density, lined_up = demo.kept_density(text, " ".join(words[:300]) + "\n\n" + " ".join(words[-300:]), bins=10)
+    assert lined_up > 0.95 and density[0] > 0.99 and density[-1] > 0.99 and max(density[1:9]) == 0
+
+
+def test_kept_density_finds_parts_given_in_another_order():
+    text = varied_prose()
+    words = text.split()
+    late, early = " ".join(words[2400:2700:2]), " ".join(words[300:600:2])
+    for joined in (late + "\n\n" + early, late + " " + early):  # as two paragraphs, and run together
+        density, lined_up = demo.kept_density(text, joined, bins=10)
+        assert lined_up > 0.9 and density[1] > 0.4 and density[8] > 0.4
+        assert density[0] == 0 and max(density[2:8]) == 0 and density[9] == 0
+
+
+def test_kept_density_is_low_for_text_that_is_not_cut_from_the_article():
+    import random
+
+    text = varied_prose()
+    shuffled = random.Random(1).sample(text.split(), 700)
+    assert demo.kept_density(text, " ".join(shuffled))[1] < 0.3
+    assert demo.kept_density(text, " ".join(varied_prose(seed=5).split()[:700]))[1] < 0.3  # other wording
+    assert demo.kept_density("", "anything") == ([], 0.0)
+    assert demo.kept_density(text, "", bins=4) == ([0.0] * 4, 0.0)
+
+
+def test_readiness_says_what_a_method_still_needs(monkeypatch):
+    import importlib.util
+
+    assert demo.readiness("bm25", has_key=False) == ("ready", "Ready. Needs no model.")
+    installed = {"torch", "llmlingua", "anthropic"}
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: object() if name in installed else None)
+    monkeypatch.setattr(demo, "model_is_downloaded", lambda model: False)
+
+    state, message = demo.readiness("selective_context", has_key=True)
+    assert state == "missing" and "transformers" in message and "pip install -r requirements.txt" in message
+    state, message = demo.readiness("llmlingua2", has_key=True)
+    assert state == "download" and "about 2.2 GB" in message and "llmlingua-2-xlm-roberta-large" in message
+    monkeypatch.setattr(demo, "model_is_downloaded", lambda model: True)
+    assert demo.readiness("llmlingua2", has_key=True) == ("ready", "Ready. Model is downloaded.")
+    state, message = demo.readiness("llm_summary", has_key=False)
+    assert state == "missing" and "ANTHROPIC_API_KEY" in message
+    state, message = demo.readiness("llm_summary", has_key=True)
+    assert state == "ready" and "Calls the API" in message
+
+
+def test_live_needs_name_the_models_the_methods_load():
+    import inspect
+
+    from pcqa.compressors.custom import Custom
+    from pcqa.compressors.llmlingua2 import LLMLingua2
+    from pcqa.compressors.longllmlingua import LongLLMLingua
+    from pcqa.compressors.retrieval import DEFAULT_EMBEDDING_MODEL
+    from pcqa.compressors.selective_context import SelectiveContext
+
+    needs = demo.LIVE_NEEDS
+    assert needs["embedding"]["models"] == needs["embedding_fixed"]["models"] == (DEFAULT_EMBEDDING_MODEL,)
+    assert needs["llmlingua2"]["models"] == needs["hybrid"]["models"] == (LLMLingua2.model_name,)
+    assert needs["custom"]["models"] == (Custom.model_name, Custom.embedding_model)
+    assert needs["longllmlingua"]["models"] == (LongLLMLingua.model_name,)
+    gpt2 = inspect.signature(SelectiveContext.__init__).parameters["model_name"].default
+    assert needs["selective_context"]["models"] == (gpt2,)
+    assert all(model in demo.MODEL_SIZE_GB for n in needs.values() for model in n["models"])
+    slow = set(demo.METHOD_LABELS) - set(demo.FAST_METHODS)
+    assert slow <= set(needs)  # every slow method says what it needs
+
+
 def test_labels_and_ratios():
     assert demo.label("bm25") == "BM25 chunk selection" and demo.label("new_method") == "new_method"
     assert demo.short_label("trunc_tail") == "Keep the end" and demo.short_label("llmlingua2") == "LLMLingua-2"
@@ -164,7 +252,7 @@ def test_limit_waiting_sets_a_timeout_on_api_clients():
         client = Client()
 
     answerer = demo.limit_waiting(Answerer(), timeout_s=12.0)
-    assert answerer.client.options == {"timeout": 12.0}
+    assert answerer.client.options == {"timeout": 12.0, "max_retries": 1}
     assert demo.limit_waiting(object()) is not None  # the mock model has no client: nothing to do
 
 

@@ -221,3 +221,42 @@ def test_whole_dev_set_tab_lists_the_saved_methods(demo_config, tmp_path):
     table = app.dataframe[0].value
     assert list(table["Method"]) == [demo.label("full"), demo.label("bm25"), demo.label("trunc_head")]
     assert list(table["Accuracy"]) == [100.0, 100.0, 0.0]
+
+
+def test_map_for_methods_that_remove_words_or_rewrite(demo_config, monkeypatch):
+    real = demo.compress_live
+
+    def altered(compressor, sample, ratio, include_options):
+        record = real(compressor, sample, ratio, include_options)
+        if compressor.name == "trunc_head":  # like LLMLingua-2: words removed inside sentences
+            record["compressed_text"] = " ".join(record["compressed_text"].split()[::2])
+        if compressor.name == "bm25":  # like a summary: new wording
+            record["compressed_text"] = "A retelling in other words of what the narrator recalls and why it mattered."
+        return record
+
+    monkeypatch.setattr(demo, "compress_live", altered)
+    app = press_run(start())
+    assert not app.exception and not app.error
+    html = [m.value for m in app.markdown if m.value.startswith("<div style=")]
+    assert len(html) == 2
+    assert html[0].startswith("<div style='position:relative")  # full article: kept whole
+    assert html[1].startswith("<div style='display:flex") and "opacity:0.00" in html[1]  # thinned start, nothing after
+    assert any("rewrites the passage in its own words" in c.value for c in app.caption)
+
+
+def test_sidebar_says_what_a_live_method_still_needs(demo_config, monkeypatch):
+    def readiness(method, has_key):
+        if method == "bm25":
+            return "download", "Will download some/model (about 2.2 GB) the first time it runs."
+        if method == "trunc_head":
+            return "missing", "Missing package: torch. Run: pip install -r requirements.txt"
+        return "ready", "Ready. Needs no model."
+
+    monkeypatch.setattr(demo, "readiness", readiness)
+    app = start()
+    app.multiselect[0].set_value(FAST).run()
+    assert not app.exception
+    warnings = [w.value for w in app.warning]
+    assert any(w.startswith("BM25 selection: Will download some/model (about 2.2 GB)") for w in warnings)
+    assert any(w.startswith("Keep the start cannot run live here. Missing package: torch") for w in warnings)
+    assert any("Keep the end: Ready. Needs no model." in m.value for m in app.markdown)  # the setup check lists all

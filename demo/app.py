@@ -52,7 +52,8 @@ def load_compressor(name: str):
     params = (CONFIG.get("method_params") or {}).get(name, {})
     compressor = get_compressor(name, tokenizer=get_tokenizer(CONFIG["tokenizer"]), **params)
     compressor.ensure_setup()
-    return compressor
+    # A method that compresses through the API gets a time limit too (a summary takes 10 to 20 s).
+    return demo.limit_waiting(compressor, timeout_s=90.0)
 
 
 @st.cache_resource(show_spinner=False)
@@ -113,7 +114,10 @@ def run_methods(sample, ratio: float, methods: list[str], model_key: str, live_s
                     outcomes[method] = {"method": method, "source": "failed", "answer": None, "compressed": None,
                                         "note": "No saved result for this question. Turn on 'Run slow methods live'."}
                 continue
-            status.write(f"{demo.label(method)}: compressing")
+            status.write(
+                f"{demo.label(method)}: compressing"
+                + ("" if demo.is_fast(method) else " (the first run also loads its model, which can take a minute)")
+            )
             try:
                 compressed = demo.compress_live(load_compressor(method), sample, ratio, CONFIG["query_includes_options"])
                 to_answer.append((method, compressed))
@@ -217,6 +221,7 @@ def headline(result: dict) -> str:
 
 
 def bar_html(spans: list[tuple[float, float]]) -> str:
+    """A bar for the article with the kept stretches filled in."""
     segments = "".join(
         f"<div style='position:absolute;top:0;bottom:0;left:{start * 100:.2f}%;"
         f"width:{max((end - start) * 100, 0.3):.2f}%;background:{KEPT_COLOR}'></div>"
@@ -228,9 +233,24 @@ def bar_html(spans: list[tuple[float, float]]) -> str:
     )
 
 
+def density_html(density: list[float]) -> str:
+    """A bar for the article where each part is as strong as the share of its words that was kept."""
+    cells = "".join(
+        f"<div style='flex:1;background:{KEPT_COLOR};opacity:{0 if share == 0 else 0.12 + 0.88 * share:.2f}'></div>"
+        for share in density
+    )
+    return (
+        "<div style='display:flex;height:16px;margin:6px 0;border-radius:4px;overflow:hidden;"
+        f"background:rgba(128,128,128,0.22)'>{cells}</div>"
+    )
+
+
 def show_kept_maps(result: dict, article_text: str) -> None:
     st.subheader("Where the kept text sits in the article")
-    st.caption("Each bar is the article from start (left) to end (right). Blue is what the model was given.")
+    st.caption(
+        "Each bar is the article from start (left) to end (right). Solid blue: text given to the model whole. "
+        "Lighter blue: only some of the words there were kept."
+    )
     for outcome in result["outcomes"]:
         name, bar = st.columns([2, 5])
         name.markdown(demo.label(outcome["method"]))
@@ -238,13 +258,19 @@ def show_kept_maps(result: dict, article_text: str) -> None:
             reason = "not run" if outcome["source"] == "failed" else "the passage was not saved with the evaluation run"
             bar.caption(f"No map: {reason}.")
             continue
-        spans, share = demo.kept_spans(article_text, outcome["compressed"]["compressed_text"])
-        if not outcome["compressed"]["compressed_text"].strip():
+        text = outcome["compressed"]["compressed_text"]
+        if not text.strip():
             bar.markdown(bar_html([]), unsafe_allow_html=True)
-        elif share >= 0.9:
+            continue
+        spans, whole = demo.kept_spans(article_text, text)
+        if whole >= 0.9:
             bar.markdown(bar_html(spans), unsafe_allow_html=True)
+            continue
+        density, lined_up = demo.kept_density(article_text, text)
+        if lined_up >= 0.6:  # cut-down text lines up at 0.75 or more; rewritten text at under 0.3
+            bar.markdown(density_html(density), unsafe_allow_html=True)
         else:
-            bar.caption("No map: this method removes or rewrites words throughout the passage.")
+            bar.caption("No map: this method rewrites the passage in its own words.")
 
 
 def show_passages(result: dict) -> None:
@@ -383,6 +409,14 @@ with st.sidebar:
         "Methods to compare", offered, default=[m for m in demo.DEFAULT_METHODS if m in offered],
         format_func=demo.short_label,
     )
+    # Say before the run what a live method still needs on this machine.
+    for method in methods:
+        if demo.is_fast(method) or live_slow:
+            state, message = demo.readiness(method, has_key)
+            if state == "download":
+                st.warning(f"{demo.short_label(method)}: {message}")
+            elif state == "missing":
+                st.warning(f"{demo.short_label(method)} cannot run live here. {message}")
     model_key = st.selectbox("Answer model", model_keys)
     if not has_key:
         st.caption("No API key found: only the mock answer model is offered. Put ANTHROPIC_API_KEY in .env.")
@@ -396,6 +430,11 @@ with st.sidebar:
             f"- Saved evaluation run: {len(eval_runs)} result files\n"
             f"- Backups of live runs: {backups}"
         )
+        st.markdown("**Running each method live on this machine**")
+        st.markdown("\n".join(
+            f"- {demo.short_label(m)}: {demo.readiness(m, has_key)[1]}"
+            for m in sorted(implemented(), key=lambda m: (order.index(m) if m in order else len(order), m))
+        ))
 
 try_tab, eval_tab = st.tabs(["Try a question", "Results on the whole dev set"])
 
