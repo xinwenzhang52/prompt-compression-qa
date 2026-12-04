@@ -27,6 +27,10 @@ _MODULES = (
 # Methods that are not swept over the retention ratios: they run once, at this ratio.
 FIXED_RATIOS = {"full": 1.0, "no_passage": 0.0}
 API_COMPRESSION_METHODS = frozenset({"llm_summary"})
+# Append records for these methods so interrupted compression runs can resume.
+# LongLLMLingua is local-model inference, not an API method, so it stays
+# separate from API_COMPRESSION_METHODS.
+CHECKPOINT_COMPRESSION_METHODS = frozenset({"llm_summary", "longllmlingua"})
 
 
 def register(cls: type[Compressor]) -> type[Compressor]:
@@ -63,5 +67,5 @@ def get_compressor(name: str, **kwargs) -> Compressor:
     return _REGISTRY[name](**kwargs)
 
 
-__all__ = ["API_COMPRESSION_METHODS", "Compressor", "FIXED_RATIOS",
+__all__ = ["API_COMPRESSION_METHODS", "CHECKPOINT_COMPRESSION_METHODS", "Compressor", "FIXED_RATIOS",
            "register", "available", "implemented", "get_compressor"]

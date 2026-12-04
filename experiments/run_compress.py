@@ -15,7 +15,7 @@ import platform
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from pcqa.compressors import API_COMPRESSION_METHODS, FIXED_RATIOS, available, get_compressor
+from pcqa.compressors import CHECKPOINT_COMPRESSION_METHODS, FIXED_RATIOS, available, get_compressor
 from pcqa.config import load_config, resolve
 from pcqa.data import load_question_ids, load_quality, select_questions
 from pcqa.io import compressed_path, read_jsonl, validate_compressed, write_jsonl
@@ -57,7 +57,7 @@ def main() -> None:
         ratios = args.ratios or config["retention_ratios"]
     include_options = config["query_includes_options"]
     results_dir = resolve(config["results_dir"])
-    checkpoint = args.method in API_COMPRESSION_METHODS
+    checkpoint = args.method in CHECKPOINT_COMPRESSION_METHODS
     workers = max(1, args.workers or 1)
 
     label = f"{args.method}-{args.tag}" if args.tag else args.method
@@ -156,6 +156,8 @@ def main() -> None:
                 if checkpoint:
                     write_jsonl(path, [record], append=True)
                 records.append(record)
+                if checkpoint and len(records) % 50 == 0:
+                    print(f"{path.name}: {len(records)}/{len(pairs)} done", flush=True)
 
         if not checkpoint:
             write_jsonl(path, records)

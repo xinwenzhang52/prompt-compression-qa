@@ -123,6 +123,38 @@ def test_llm_summary_resumes_and_counts_both_api_costs(config_path, tmp_path, mo
     assert float(summary["mean_total_cost_usd"]) == pytest.approx(0.00024)
 
 
+def test_longllmlingua_compression_resumes_from_checkpoint(config_path, tmp_path, monkeypatch):
+    from pcqa.compressors.longllmlingua import LongLLMLingua
+    from pcqa.types import CompressionOutput
+
+    calls = []
+    fail_once = {"value": True}
+
+    monkeypatch.setattr(LongLLMLingua, "setup", lambda self: setattr(self, "device", "cpu"))
+
+    def fake_compress(self, document, question, target_tokens):
+        calls.append(question)
+        if fail_once["value"] and len(calls) == 2:
+            raise RuntimeError("simulated interruption")
+        return CompressionOutput(
+            text=self.tokenizer.truncate(document, target_tokens),
+            meta={"model_name": "test-longllmlingua", "device": "cpu"},
+        )
+
+    monkeypatch.setattr(LongLLMLingua, "_compress", fake_compress)
+    with pytest.raises(RuntimeError, match="simulated interruption"):
+        run("run_compress.py", "--method", "longllmlingua", "--ratios", "0.25",
+            monkeypatch=monkeypatch, config=config_path)
+
+    path = tmp_path / "results/compressed/pilot/longllmlingua_r0.25.jsonl"
+    assert len(lines(path)) == 1
+
+    fail_once["value"] = False
+    assert run("run_compress.py", "--method", "longllmlingua", "--ratios", "0.25",
+               monkeypatch=monkeypatch, config=config_path) == 0
+    assert len(lines(path)) == 15
+
+
 def test_llm_summary_expands_a_short_draft_and_combines_usage():
     from pcqa.compressors.llm_summary import QuestionFocusedSummary
     from pcqa.tokens import RegexTokenizer
