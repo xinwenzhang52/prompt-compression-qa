@@ -270,7 +270,7 @@ def card_html(outcome: dict) -> str:
         lines.append(f"{answer['output_tokens']:,} tokens ({answer['output_tokens'] / answer['input_tokens']:.0%})")
     cost = demo.total_cost(answer)
     if cost is not None:
-        lines.append(f"{money_per_thousand(cost)} per 1,000")
+        lines.append(f"{money_per_thousand(cost).replace('$', '&#36;')} per 1,000")
     tag = CARD_TAG[source] + (f" · {answer['answer_latency_s']:.2f} s" if source == "live" else "")
     return (
         f"<div class='pcqa-card {'good' if answer['correct'] else 'bad'}'>{name}"
@@ -299,7 +299,8 @@ def headline(result: dict) -> str:
             f"per 1,000 questions, against {money_per_thousand(full_cost)} for the full article "
             f"({change:+.0%})."
         )
-    return text
+    # A pair of dollar signs would be read as a formula; write them as plain characters.
+    return text.replace("$", "\\$")
 
 
 def mark_html(position: float | None) -> str:

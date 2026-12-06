@@ -150,6 +150,7 @@ def test_api_model_shows_cost_and_time(with_api_model):
     assert all(t.endswith(" s") for t in table["Answer time"])
     headline = next(m.value for m in app.markdown if "methods answered correctly" in m.value)
     assert headline.startswith("**3 of 3") and "cheapest correct method" in headline
+    assert "$" in headline and "$" not in headline.replace("\\$", "")  # no bare dollar sign: two would form a formula
     backups = list((with_api_model.parent / "results" / "demo_backup").glob("*.json"))
     assert len(backups) == 3  # every live run with a real model is kept as a backup
 
