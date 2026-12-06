@@ -71,6 +71,11 @@ def load_eval_run(folder: str, floor_folder: str):
     return runs
 
 
+@st.cache_resource(show_spinner="Reading the saved passages...")
+def load_passages(folders: tuple[str, ...], question_ids: tuple[str, ...]):
+    return demo.load_saved_passages(folders, question_ids)
+
+
 @st.cache_data(show_spinner="Summarizing the saved evaluation run...")
 def load_eval_summary(folder: str, floor_folder: str, ratio: float):
     return demo.eval_summary(load_eval_run(folder, floor_folder), ratio)
@@ -82,7 +87,8 @@ def saved_answer(eval_runs: dict, method: str, ratio: float, question_id: str) -
     return eval_runs.get((method, demo.effective_ratio(method, ratio)), {}).get(question_id)
 
 
-def fall_back(method: str, error: BaseException, sample, ratio: float, model_key: str, eval_runs: dict) -> dict:
+def fall_back(method: str, error: BaseException, sample, ratio: float, model_key: str, eval_runs: dict,
+              passages: dict) -> dict:
     """A live run failed: show a backup of an earlier live run, else the saved evaluation
     answer, else the failure. The reason is always kept and shown."""
     note = demo.explain_error(error)
@@ -92,11 +98,13 @@ def fall_back(method: str, error: BaseException, sample, ratio: float, model_key
                 "note": note, "saved_at": backup["saved_at"]}
     saved = saved_answer(eval_runs, method, ratio, sample.question.question_id)
     if saved and model_key != "mock":
-        return {"method": method, "source": "eval", "answer": saved, "compressed": None, "note": note}
+        passage = demo.saved_passage(passages, method, ratio, sample.question.question_id)
+        return {"method": method, "source": "eval", "answer": saved, "compressed": passage, "note": note}
     return {"method": method, "source": "failed", "answer": None, "compressed": None, "note": note}
 
 
-def run_methods(sample, ratio: float, methods: list[str], model_key: str, live_slow: bool, eval_runs: dict) -> dict:
+def run_methods(sample, ratio: float, methods: list[str], model_key: str, live_slow: bool, eval_runs: dict,
+                passages: dict) -> dict:
     """Compress with each method in turn, then ask the answer model for all of them at once."""
     started = time.perf_counter()
     question_id = sample.question.question_id
@@ -108,8 +116,10 @@ def run_methods(sample, ratio: float, methods: list[str], model_key: str, live_s
             if not (demo.is_fast(method) or live_slow):
                 saved = saved_answer(eval_runs, method, ratio, question_id)
                 if saved:
-                    outcomes[method] = {"method": method, "source": "eval", "answer": saved, "compressed": None, "note": ""}
-                    status.write(f"{demo.label(method)}: read from the saved evaluation run")
+                    passage = demo.saved_passage(passages, method, ratio, question_id)
+                    outcomes[method] = {"method": method, "source": "eval", "answer": saved, "compressed": passage, "note": ""}
+                    status.write(f"{demo.label(method)}: read from the saved evaluation run"
+                                 + ("" if passage else " (no saved passage, so no map)"))
                 else:
                     outcomes[method] = {"method": method, "source": "failed", "answer": None, "compressed": None,
                                         "note": "No saved result for this question. Turn on 'Run slow methods live'."}
@@ -122,7 +132,7 @@ def run_methods(sample, ratio: float, methods: list[str], model_key: str, live_s
                 compressed = demo.compress_live(load_compressor(method), sample, ratio, CONFIG["query_includes_options"])
                 to_answer.append((method, compressed))
             except Exception as error:  # one method failing must not stop the others
-                outcomes[method] = fall_back(method, error, sample, ratio, model_key, eval_runs)
+                outcomes[method] = fall_back(method, error, sample, ratio, model_key, eval_runs, passages)
 
         if to_answer:
             status.write(f"Asking the answer model ({len(to_answer)} prompts at once)")
@@ -131,14 +141,14 @@ def run_methods(sample, ratio: float, methods: list[str], model_key: str, live_s
                 floor_answerer = load_answerer(model_key, FLOOR_PROMPT)
             except Exception as error:
                 for method, _ in to_answer:
-                    outcomes[method] = fall_back(method, error, sample, ratio, model_key, eval_runs)
+                    outcomes[method] = fall_back(method, error, sample, ratio, model_key, eval_runs, passages)
                 to_answer = []
         if to_answer:
             answers = demo.answer_all(answerer, sample, dict(to_answer), floor_answerer=floor_answerer)
             for method, compressed in to_answer:
                 answer = answers[method]
                 if isinstance(answer, Exception):
-                    outcomes[method] = fall_back(method, answer, sample, ratio, model_key, eval_runs)
+                    outcomes[method] = fall_back(method, answer, sample, ratio, model_key, eval_runs, passages)
                     continue
                 outcomes[method] = {"method": method, "source": "live", "answer": answer, "compressed": compressed, "note": ""}
                 if model_key != "mock":
@@ -255,8 +265,11 @@ def show_kept_maps(result: dict, article_text: str) -> None:
         name, bar = st.columns([2, 5])
         name.markdown(demo.label(outcome["method"]))
         if outcome["compressed"] is None:
-            reason = "not run" if outcome["source"] == "failed" else "the passage was not saved with the evaluation run"
-            bar.caption(f"No map: {reason}.")
+            if outcome["source"] == "failed":
+                bar.caption("No map: not run.")
+            else:
+                bar.caption("No map: the passage was not saved for this question. Save it with "
+                            "`python demo/save_passages.py`, or turn on 'Run slow methods live'.")
             continue
         text = outcome["compressed"]["compressed_text"]
         if not text.strip():
@@ -283,6 +296,12 @@ def show_passages(result: dict) -> None:
             text = outcome["compressed"]["compressed_text"]
             raw = outcome["answer"]["raw_response"] if outcome["answer"] else ""
             st.caption(f"Model reply: {raw!r}" if raw else "The model returned no text.")
+            source = outcome["compressed"].get("passage_source")
+            if source == "eval":
+                st.caption("Saved passage from the evaluation run, the one this answer was given on.")
+            elif source == "demo":
+                st.caption("Passage compressed again for the demo with the same method and settings "
+                           "(the evaluation run did not keep its passage).")
             with st.container(height=320):
                 st.text(text if text.strip() else "(no passage: the model saw only the question and the options)")
 
@@ -335,6 +354,7 @@ def show_eval_table(eval_runs: dict, folder: str, floor_folder: str, ratio: floa
             "No letter": f"{r['no_letter_rate']:.1%}",
         }
         for r in rows
+        if demo.in_demo(r["method"])
     ]
     st.dataframe(
         table, hide_index=True, width="stretch", height=38 + 35 * len(table),
@@ -379,6 +399,10 @@ eval_model = next(iter(CONFIG["answer"]["models"]))
 folder = str(demo.eval_folder(RESULTS_DIR, question_set, eval_model, PROMPT))
 floor_folder = str(demo.eval_folder(RESULTS_DIR, question_set, eval_model, FLOOR_PROMPT))
 eval_runs = load_eval_run(folder, floor_folder)
+passages = load_passages(
+    tuple(str(f) for f in demo.passage_folders(RESULTS_DIR, question_set)),
+    tuple(s.question.question_id for s in samples),
+)
 
 with st.sidebar:
     st.header("1. Question")
@@ -398,11 +422,16 @@ with st.sidebar:
              "evaluation result. On: they run now, which can take from seconds to minutes.",
     )
     order = list(demo.METHOD_LABELS)
+    # LLM summary is left out of the page for now (see demo.DEMO_EXCLUDED); its saved
+    # results stay on disk for the experiments.
     offered = [
         m for m in implemented()
-        if demo.is_fast(m)
-        or (live_slow and (has_key or not demo.needs_api(m)))
-        or saved_answer(eval_runs, m, ratio, sample.question.question_id)
+        if demo.in_demo(m)
+        and (
+            demo.is_fast(m)
+            or (live_slow and (has_key or not demo.needs_api(m)))
+            or saved_answer(eval_runs, m, ratio, sample.question.question_id)
+        )
     ]
     offered.sort(key=lambda m: (order.index(m) if m in order else len(order), m))
     methods = st.multiselect(
@@ -428,12 +457,14 @@ with st.sidebar:
             f"- API key: {'found' if has_key else 'not found'}\n"
             f"- Sample questions: {len(samples)} loaded\n"
             f"- Saved evaluation run: {len(eval_runs)} result files\n"
+            f"- Saved passages for these questions: {sum(demo.in_demo(m) for m, _ in passages)} method and level pairs\n"
             f"- Backups of live runs: {backups}"
         )
         st.markdown("**Running each method live on this machine**")
         st.markdown("\n".join(
             f"- {demo.short_label(m)}: {demo.readiness(m, has_key)[1]}"
             for m in sorted(implemented(), key=lambda m: (order.index(m) if m in order else len(order), m))
+            if demo.in_demo(m)
         ))
 
 try_tab, eval_tab = st.tabs(["Try a question", "Results on the whole dev set"])
@@ -450,7 +481,7 @@ with try_tab:
     if run and not methods:
         st.warning("Pick at least one method.")
     elif run:
-        st.session_state["result"] = run_methods(sample, ratio, methods, model_key, live_slow, eval_runs)
+        st.session_state["result"] = run_methods(sample, ratio, methods, model_key, live_slow, eval_runs, passages)
 
     result = st.session_state.get("result")
     if result is None:

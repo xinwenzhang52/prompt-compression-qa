@@ -6,7 +6,8 @@ here calls the same code as the experiments: `compress_question` and `answer_que
 Where a result on the page can come from:
 
     live     compressed and answered now, on this machine
-    eval     read from the saved evaluation run in results/answers (not run now)
+    eval     read from the saved evaluation run in results/answers (not run now); its
+             passage comes from results/compressed when it was saved there
     backup   an earlier live run on this machine, shown because the live run failed
     failed   could not be run and nothing saved was found
 """
@@ -244,6 +245,74 @@ def eval_summary(runs: dict[tuple[str, float], dict[str, dict]], ratio: float) -
         )
     order = list(METHOD_LABELS)
     return sorted(rows, key=lambda row: (-row["accuracy"], order.index(row["method"]) if row["method"] in order else len(order)))
+
+
+# --------------------------------------------------------- methods the page leaves out
+
+# Methods the page does not offer for now. They stay in the experiments and in the saved
+# results on disk; the page only leaves them out of its lists and tables.
+DEMO_EXCLUDED = frozenset({"llm_summary"})
+
+
+def in_demo(method: str) -> bool:
+    return base_method(method) not in DEMO_EXCLUDED
+
+
+# ----------------------------------------------------------------------- saved passages
+
+# Passages compressed again for the demo by demo/save_passages.py, for methods whose
+# evaluation run did not keep its passages.
+DEMO_PASSAGE_SET = "demo"
+
+
+def passage_folders(results_dir: str | Path, question_set: str) -> list[Path]:
+    """Where saved passages are looked for, first match wins: the passages of the
+    evaluation run, then those compressed again for the demo."""
+    base = Path(results_dir) / "compressed"
+    return [base / question_set, base / DEMO_PASSAGE_SET]
+
+
+def load_saved_passages(folders, question_ids) -> dict[tuple[str, float], dict[str, dict]]:
+    """Saved compressed passages for `question_ids`: {(method, ratio): {question_id: record}}.
+
+    Only untagged files are read (`bm25_r0.25.jsonl`, not `bm25-c64_r0.25.jsonl`): those
+    are the runs the saved answers were made from. Lines for other questions are skipped
+    before they are parsed, since a whole evaluation file can be large. Each record gets
+    `passage_source`: "eval" if it is the evaluation run's own passage, "demo" if it was
+    compressed again for the demo.
+    """
+    wanted = set(question_ids)
+    passages: dict[tuple[str, float], dict[str, dict]] = {}
+    for folder in folders:
+        folder = Path(folder)
+        if not folder.is_dir():
+            continue
+        source = "demo" if folder.name == DEMO_PASSAGE_SET else "eval"
+        for path in sorted(folder.glob("*.jsonl")):
+            method, _, ratio_text = path.stem.rpartition("_r")
+            if not method or base_method(method) != method:
+                continue  # a tagged tuning or check run
+            try:
+                ratio = float(ratio_text)
+            except ValueError:
+                continue
+            by_question = passages.setdefault((method, ratio), {})
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    if not any(q in line for q in wanted):
+                        continue
+                    try:
+                        record = json.loads(line)
+                    except ValueError:
+                        continue
+                    question_id = record.get("question_id")
+                    if question_id in wanted and "compressed_text" in record and question_id not in by_question:
+                        by_question[question_id] = {**record, "passage_source": source}
+    return {key: value for key, value in passages.items() if value}
+
+
+def saved_passage(passages: dict, method: str, ratio: float, question_id: str) -> dict | None:
+    return passages.get((method, effective_ratio(method, ratio)), {}).get(question_id)
 
 
 # ------------------------------------------------------------------------- running live

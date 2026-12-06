@@ -358,3 +358,33 @@ def test_preflight_reports_problems(tmp_path, quality_dir, monkeypatch, capsys):
     bad = demo_config(tmp_path, quality_dir, {"question_set": "pilot", "question_ids": ["999_NOPE_1"]})
     assert preflight("--model", "mock", monkeypatch=monkeypatch, config=bad) == 1
     assert "FAIL  sample questions" in capsys.readouterr().out
+
+
+def passage(question_id, method, ratio, text="kept words"):
+    return {"schema_version": 1, "question_id": question_id, "method": method, "target_ratio": ratio,
+            "compressed_text": text, "input_tokens": 100, "output_tokens": 25}
+
+
+def test_saved_passages_prefer_the_evaluation_run_and_skip_tagged_runs(tmp_path):
+    eval_dir, demo_dir = demo.passage_folders(tmp_path, "eval")
+    assert eval_dir == tmp_path / "compressed" / "eval" and demo_dir == tmp_path / "compressed" / "demo"
+    write(eval_dir, "selective_context_r0.25.jsonl",
+          [passage("q1", "selective_context", 0.25, "from eval"), passage("q9", "selective_context", 0.25)])
+    write(eval_dir, "selective_context-check_r0.25.jsonl", [passage("q2", "selective_context-check", 0.25)])
+    write(demo_dir, "selective_context_r0.25.jsonl",
+          [passage("q1", "selective_context", 0.25, "from demo"), passage("q2", "selective_context", 0.25, "q2 demo")])
+    write(demo_dir, "llmlingua2_r0.50.jsonl", [passage("q1", "llmlingua2", 0.5)])
+    passages = demo.load_saved_passages([eval_dir, demo_dir], ["q1", "q2"])
+    first = demo.saved_passage(passages, "selective_context", 0.25, "q1")
+    assert first["compressed_text"] == "from eval" and first["passage_source"] == "eval"
+    second = demo.saved_passage(passages, "selective_context", 0.25, "q2")
+    assert second["compressed_text"] == "q2 demo" and second["passage_source"] == "demo"  # not the tagged run
+    assert demo.saved_passage(passages, "selective_context", 0.25, "q9") is None  # not a sample question
+    assert demo.saved_passage(passages, "llmlingua2", 0.5, "q1")["passage_source"] == "demo"
+    assert demo.saved_passage(passages, "llmlingua2", 0.25, "q1") is None
+    assert demo.load_saved_passages([tmp_path / "missing"], ["q1"]) == {}
+
+
+def test_llm_summary_is_left_out_of_the_page():
+    assert not demo.in_demo("llm_summary") and not demo.in_demo("llm_summary-single-call-target-25")
+    assert demo.in_demo("selective_context") and demo.in_demo("full")

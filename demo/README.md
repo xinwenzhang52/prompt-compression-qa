@@ -30,6 +30,14 @@ the day before, and again on the network you will present on.
 
 `python demo/preflight.py --model mock` checks everything except the API, with no cost.
 
+```bash
+python demo/save_passages.py
+```
+
+This saves the passages of the slow methods for the sample questions, so the page can
+show their map and passage without running them live (see "What is live and what is
+saved"). It calls no API, but loads each method's model: a few minutes, once.
+
 ## A three-minute script
 
 1. **The task (20 s).** Long prompts cost money per token. The page shortens the article
@@ -43,8 +51,9 @@ the day before, and again on the network you will present on.
    they recover. Compression has a price, and this is the kind of question that pays it.
 5. **Tab "Results on the whole dev set".** These were not three lucky examples: the table
    has every method on all 2,086 dev questions, with confidence intervals and cost.
-6. **If there is time:** add LLMLingua-2 or the LLM summary to the methods. They show
-   their saved evaluation answer for the same question, marked as saved.
+6. **If there is time:** add LLMLingua-2 or Selective Context to the methods. They show
+   their saved evaluation answer for the same question, marked as saved, with the map of
+   the words they kept.
 
 ## Running the slow methods live (for teammates)
 
@@ -88,7 +97,10 @@ model, no memory), the page shows its saved evaluation answer instead and says w
 
 For these methods the map of kept text is drawn in shades: they remove words inside
 sentences, so each part of the bar is as strong as the share of its words that was
-kept. The LLM summary rewrites the text, so it has no map.
+kept.
+
+The LLM summary is left out of the page for now (`DEMO_EXCLUDED` in `src/pcqa/demo.py`).
+Its saved results stay in `results/` for the experiments.
 
 ## What is live and what is saved
 
@@ -97,7 +109,7 @@ Every row in the result table has a **Source**:
 | Source | Meaning |
 |---|---|
 | Live | Compressed and answered now, on this machine. |
-| Saved (evaluation run) | Read from `results/answers`. Used for methods that load a large model or call an API to compress, unless "Run slow methods live" is on. The compressed passage was not saved, so there is no map for these rows. |
+| Saved (evaluation run) | Read from `results/answers`. Used for methods that load a large model to compress, unless "Run slow methods live" is on. The passage and its map are read from `results/compressed/<set>/` (the evaluation run's own passage) or, if the run did not keep it, from `results/compressed/demo/` (made by `save_passages.py`). The passage tab says which. With neither, the row has no map. |
 | Backup of a live run (date) | An earlier live run on this machine, shown because the live run just failed. The reason is shown above the table. |
 | Failed | Could not be run, and nothing saved was found. The reason is shown. |
 
@@ -123,6 +135,7 @@ The no-passage baseline uses the stricter prompt `v3`, as in the evaluation.
 |---|---|
 | `demo/app.py` | The page. |
 | `demo/preflight.py` | The check to run before presenting. |
+| `demo/save_passages.py` | Saves the slow methods' passages for the sample questions. |
 | `demo/sample_inputs.json` | The sample questions, with a label and a note on what each one shows. |
 | `src/pcqa/demo.py` | The logic behind both, tested in `tests/test_demo_logic.py` and `tests/test_demo_smoke.py`. |
 | `.streamlit/config.toml` | Page settings (color, no toolbar). |

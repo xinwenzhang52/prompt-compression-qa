@@ -260,3 +260,31 @@ def test_sidebar_says_what_a_live_method_still_needs(demo_config, monkeypatch):
     assert any(w.startswith("BM25 selection: Will download some/model (about 2.2 GB)") for w in warnings)
     assert any(w.startswith("Keep the start cannot run live here. Missing package: torch") for w in warnings)
     assert any("Keep the end: Ready. Needs no model." in m.value for m in app.markdown)  # the setup check lists all
+
+
+def test_slow_method_shows_its_saved_passage_and_map(with_api_model, tmp_path, quality_dir):
+    write_eval(tmp_path, "selective_context", 0.25)
+    article = next(a for a in load_quality("train", quality_dir) if any(q.question_id == QUESTION for q in a.questions))
+    thinned = " ".join(article.text.split()[::2][:200])  # words removed inside sentences
+    folder = tmp_path / "results" / "compressed" / "pilot"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "selective_context_r0.25.jsonl").write_text(json.dumps(
+        {"schema_version": 1, "question_id": QUESTION, "method": "selective_context", "target_ratio": 0.25,
+         "compressed_text": thinned, "input_tokens": 800, "output_tokens": 200}) + "\n")
+    app = press_run(start(), methods=["selective_context"])
+    assert not app.exception and not app.error
+    assert list(result_table(app)["Source"]) == ["Saved (evaluation run)"]
+    html = [m.value for m in app.markdown if m.value.startswith("<div style=")]
+    assert len(html) == 1 and html[0].startswith("<div style='display:flex")  # a map from the saved passage
+    assert any("Saved passage from the evaluation run" in c.value for c in app.caption)
+
+
+def test_llm_summary_is_not_offered_on_the_page(with_api_model, tmp_path):
+    write_eval(tmp_path, "llm_summary", 0.25)
+    write_eval(tmp_path, "bm25", 0.25)
+    app = start()
+    assert demo.short_label("llm_summary") not in app.multiselect[0].options
+    app.toggle[0].set_value(True).run()
+    assert demo.short_label("llm_summary") not in app.multiselect[0].options
+    table = app.dataframe[0].value
+    assert demo.label("llm_summary") not in list(table["Method"]) and demo.label("bm25") in list(table["Method"])
