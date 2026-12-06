@@ -388,3 +388,27 @@ def test_saved_passages_prefer_the_evaluation_run_and_skip_tagged_runs(tmp_path)
 def test_llm_summary_is_left_out_of_the_page():
     assert not demo.in_demo("llm_summary") and not demo.in_demo("llm_summary-single-call-target-25")
     assert demo.in_demo("selective_context") and demo.in_demo("full")
+
+
+# ------------------------------------------------------------------ the answer sentence
+
+def test_quote_position_is_the_middle_of_the_sentence_as_a_share_of_the_article():
+    article = "a" * 80 + "The answer is here." + "b" * 1
+    position = demo.quote_position(article, "The answer is here.")
+    assert position == pytest.approx((80 + 19 / 2) / 100)
+
+
+def test_quote_position_ignores_line_breaks_and_handles_a_missing_sentence():
+    article = "First line.\nThe answer\nis here. Last line."
+    assert demo.quote_position(article, "The answer is here.") is not None
+    assert demo.quote_position(article, "Not in the article.") is None
+    assert demo.quote_position(article, "") is None
+    assert demo.quote_position("", "The answer is here.") is None
+
+
+def test_keeps_quote_needs_the_whole_sentence():
+    quote = "The answer is here."
+    assert demo.keeps_quote("Some text. The answer\n is here. More text.", quote)
+    assert not demo.keeps_quote("Some text. The answer is", quote)
+    assert not demo.keeps_quote("", quote)
+    assert not demo.keeps_quote("Any text.", "")

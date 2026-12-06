@@ -38,13 +38,27 @@ This saves the passages of the slow methods for the sample questions, so the pag
 show their map and passage without running them live (see "What is live and what is
 saved"). It calls no API, but loads each method's model: a few minutes, once.
 
+## Reading the result
+
+- **Cards.** One per method: a green "Correct" or red "Wrong", the letter the model chose, the
+  tokens sent, the cost, and a tag that says where the result comes from (LIVE with the answer
+  time, SAVED RESULT, or BACKUP OF A LIVE RUN).
+- **Bars.** Each bar is the article from start to end, with the kept text in blue. For the first
+  two sample questions an orange line marks the sentence that states the answer, and each row
+  says whether the method kept that sentence. The sentence is set by hand in
+  `demo/sample_inputs.json` (`answer_quote`); leave it out and the line is not drawn.
+- **Details.** The table under the bars has the numbers behind the cards.
+
+The text size is set by `baseFontSize` in `.streamlit/config.toml`.
+
 ## A three-minute script
 
 1. **The task (20 s).** Long prompts cost money per token. The page shortens the article
    and shows what that does to the answer. Point at the three steps in the sidebar.
 2. **"Answer near the end", 25% kept. Run.** Keeping the start answers wrongly; keeping
    the end and BM25 selection answer correctly, at about a third of the cost of the full
-   article. The bars show why: the start does not contain the answer.
+   article. The bars show why: the orange line (where the answer is stated) is outside
+   the blue part of "Keep the start".
 3. **"Answer near the start". Run.** Now keeping the end fails. Selection is still right,
    because it does not depend on where the answer is.
 4. **"Needs the whole story". Run at 25%, then at 75%.** At 25% most methods fail; at 75%

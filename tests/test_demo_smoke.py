@@ -154,6 +154,39 @@ def test_api_model_shows_cost_and_time(with_api_model):
     assert len(backups) == 3  # every live run with a real model is kept as a backup
 
 
+def test_result_cards_say_right_or_wrong_and_where_the_result_comes_from(with_api_model):
+    app = press_run(start())
+    cards = next(m.value for m in app.markdown if m.value.startswith("<div class='pcqa-cards'>"))
+    assert cards.count("pcqa-card good") == 3 and "pcqa-card bad" not in cards  # the stub is always right
+    assert cards.count("✓ Correct") == 3 and cards.count("LIVE · 0.02 s") == 3
+    assert demo.short_label("trunc_head") in cards and "per 1,000" in cards
+
+
+def test_maps_mark_the_answer_sentence_when_the_sample_names_one(demo_config):
+    last_sentence = "Sentence 80 of story 100 tells a small fact."  # the article's last sentence (see conftest)
+    config = yaml.safe_load(demo_config.read_text())
+    samples = Path(config["demo"]["sample_inputs"])
+    data = json.loads(samples.read_text())
+    data["samples"][0]["answer_quote"] = last_sentence
+    samples.write_text(json.dumps(data))
+
+    app = press_run(start(), methods=["full", "trunc_head"])
+    assert not app.exception and not app.error
+    assert any("class='pcqa-marker'" in m.value for m in app.markdown)  # the pointer above the bars
+    bars = [m.value for m in app.markdown if m.value.startswith("<div style='position:relative")]
+    assert len(bars) == 2 and all("calc(" in bar for bar in bars)  # the answer line is drawn on every bar
+    names = [m.value for m in app.markdown if "answer kept" in m.value or "answer **not kept**" in m.value]
+    assert any("answer kept" in n and demo.short_label("full") in n for n in names)
+    assert any("not kept" in n and demo.short_label("trunc_head") in n for n in names)  # the end is cut off
+
+
+def test_no_answer_marker_without_a_marked_sentence(demo_config):
+    app = press_run(start())
+    assert not any("class='pcqa-marker'" in m.value for m in app.markdown)
+    bars = [m.value for m in app.markdown if m.value.startswith("<div style='position:relative")]
+    assert bars and not any("calc(" in bar for bar in bars)
+
+
 def test_one_failing_method_does_not_stop_the_others(demo_config, monkeypatch):
     real = demo.compress_live
 

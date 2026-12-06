@@ -1,16 +1,18 @@
 {
-  "description": "Questions offered in the demo. All are from the dev split, so every method's saved evaluation answer exists for them. They were picked after the evaluation was finished, as examples; nothing was tuned on them.",
+  "description": "Questions offered in the demo. All are from the dev split, so every method's saved evaluation answer exists for them. They were picked after the evaluation was finished, as examples; nothing was tuned on them. An optional answer_quote is the sentence of the article that states the answer; it was marked by hand for the demo, and the page shows where it sits and whether each method kept it.",
   "question_set": "eval",
   "samples": [
     {
       "question_id": "20008_JTYOKW25_10",
       "label": "Answer near the end of the article (racehorses)",
-      "look_for": "The answer is stated late in the article. Keeping only the start misses it; keeping the end or selecting chunks by relevance finds it."
+      "look_for": "The answer is stated late in the article. Keeping only the start misses it; keeping the end or selecting chunks by relevance finds it.",
+      "answer_quote": "You can only breed horses with ultralight thin bones to a certain point; the bones will break under stress if they get any lighter."
     },
     {
       "question_id": "99905_QYORRUOH_2",
       "label": "Answer near the start of the article (Maglev car)",
-      "look_for": "The opposite case: the answer is stated early. Keeping only the end misses it, and chunk selection still finds it."
+      "look_for": "The opposite case: the answer is stated early. Keeping only the end misses it, and chunk selection still finds it.",
+      "answer_quote": "Furniture maker and transport enthusiast Andy Jones splashed out a mere £100 for it on eBay in 2011"
     },
     {
       "question_id": "61430_X9N4VIUX_1",

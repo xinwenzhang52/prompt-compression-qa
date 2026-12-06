@@ -1,6 +1,8 @@
 # Settings for the demo page (streamlit run demo/app.py, started from the repository root).
 [theme]
 primaryColor = "#2a78d6"
+# Large enough to read from the back of a room on a projector.
+baseFontSize = 19
 
 [client]
 toolbarMode = "minimal"

@@ -164,6 +164,7 @@ class Sample:
     question: Question
     label: str  # short name in the question picker
     look_for: str  # one sentence on what this example shows
+    answer_quote: str = ""  # the sentence of the article that states the answer, if marked for the demo
 
 
 def load_samples(config: dict) -> tuple[str, list[Sample]]:
@@ -181,7 +182,8 @@ def load_samples(config: dict) -> tuple[str, list[Sample]]:
     for entry in entries:
         article, question = pairs[entry["question_id"]]
         samples.append(
-            Sample(article, question, entry.get("label") or article.title.strip(), entry.get("look_for", ""))
+            Sample(article, question, entry.get("label") or article.title.strip(), entry.get("look_for", ""),
+                   entry.get("answer_quote", ""))
         )
     return question_set, samples
 
@@ -373,6 +375,31 @@ def verdict(answer: dict) -> str:
     if answer.get("unsure") and answer["predicted"]:
         letter += "?"
     return f"{letter} · {'correct' if answer['correct'] else 'wrong'}"
+
+
+def _one_spaced(text: str) -> str:
+    return " ".join(text.split())
+
+
+def quote_position(article_text: str, quote: str) -> float | None:
+    """Where a sentence sits in the article, as a share of its length (the middle of the sentence).
+    None when there is no sentence to look for or the article does not contain it."""
+    if not quote.strip() or not article_text:
+        return None
+    start = article_text.find(quote)
+    if start >= 0:
+        return (start + len(quote) / 2) / len(article_text)
+    # The same words with different line breaks or spacing.
+    flat_article, flat_quote = _one_spaced(article_text), _one_spaced(quote)
+    start = flat_article.find(flat_quote)
+    if start < 0:
+        return None
+    return (start + len(flat_quote) / 2) / len(flat_article)
+
+
+def keeps_quote(compressed_text: str, quote: str) -> bool:
+    """True when the passage contains the sentence word for word (spacing aside)."""
+    return bool(quote.strip()) and _one_spaced(quote) in _one_spaced(compressed_text)
 
 
 def explain_error(error: BaseException) -> str:
