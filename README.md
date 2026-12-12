@@ -372,7 +372,7 @@ python experiments/run_answer.py   --method bm25-c64 --set tune --ratios 0.25 --
 ## Tests
 
 ```bash
-python -m pytest            # about 40 seconds; needs no data, no internet, no API key
+python -m pytest            # under a minute; needs no data, no internet, no API key
 python -m pytest tests/test_demo_smoke.py -v
 ```
 
