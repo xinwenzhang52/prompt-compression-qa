@@ -3,7 +3,7 @@
 COMS E6998-007, Fall 2026, Team 7: Jinyun Ye, Xinwen Zhang, Claire Liu.
 
 Long-document question answering sends thousands of tokens that the answer does not
-need. We compare existing prompt compression methods on QuALITY, end to end: accuracy,
+need. We compare prompt compression methods on QuALITY, end to end: accuracy,
 tokens kept, and the time and cost of the whole pipeline, **including the compression
 step itself**.
 
@@ -15,47 +15,249 @@ article + question -> compressor -> compressed article -> answer model -> score
 Steps 1 and 2 share nothing but a JSONL file, so they can be developed and run
 separately. The demo runs the same code as the experiments.
 
-## Status
+**Contents:** [Results](#results) · [Methods](#methods) · [Quick start](#quick-start) ·
+[Environment](#environment) · [Run the demo](#run-the-demo) ·
+[Reproduce the results](#reproduce-the-results) · [Run the pipeline](#run-the-pipeline) ·
+[Tests](#tests) · [Performance](#performance) · [Error handling](#error-handling) ·
+[Troubleshooting](#troubleshooting) · [Layout](#layout) · [Limitations](#limitations)
 
-| Method | Name | Owner | Status |
-|---|---|---|---|
-| Full article (no compression) | `full` | evaluation | done |
-| No passage (question and options only) | `no_passage` | evaluation | done |
-| Head / tail / head+tail truncation | `trunc_head`, `trunc_tail`, `trunc_headtail` | evaluation | done |
-| BM25 chunk selection | `bm25`, `bm25_fixed` | retrieval + demo | done |
-| Embedding chunk selection | `embedding`, `embedding_fixed` | retrieval + demo | done |
-| LLMLingua-2 | `llmlingua2` | neural compressors | to do |
-| LongLLMLingua | `longllmlingua` | neural compressors | to do |
-| Selective Context (token-level GPT-2) | `selective_context` | neural compressors | done |
-| Hybrid (retrieval, then LLMLingua-2) | `hybrid` | neural compressors | Implemented; 25% pilot compression complete (50/50) |
-| Question-focused LLM summarization | `llm_summary` | neural compressors | done; Claude Haiku 5.5 compression and QA, 25/50/75% eval complete (2,086/2,086 each) |
+## Results
 
-`*_fixed` uses fixed-length chunks; the plain name uses sentence/paragraph-aligned
-chunks. Comparing the two is the chunking ablation.
+All 2,086 questions of the QuALITY dev split (115 articles), answered by Claude Haiku 5.5
+(`claude-haiku-5-5`, thinking off, one-letter answer, prompt `v2`). Accuracy in percent.
+The full table with confidence intervals is `results/summary_eval.csv`.
 
-See `results/` for the saved pilot and dev runs. Coverage varies by method and retention target.
+| Method | 25% kept | 50% kept | 75% kept | Compression time per question | API cost per 1,000 questions (25 / 50 / 75%) |
+|---|---|---|---|---|---|
+| Full article (upper reference) | | | 83.3 at 100% | none | $0.89 |
+| No passage (lower reference) | | | 43.7 at 0% | none | $0.03 |
+| Keep the start | 54.4 | 66.4 | 73.4 | 1 ms | $0.24 / $0.46 / $0.68 |
+| Keep the end | 61.6 | 71.1 | 79.8 | 1 ms | $0.24 / $0.46 / $0.67 |
+| Keep both ends | 60.5 | 70.4 | 78.1 | 2 ms | $0.24 / $0.46 / $0.67 |
+| BM25 chunk selection | 71.2 | 78.4 | 81.8 | 4 ms | $0.23 / $0.45 / $0.66 |
+| Embedding chunk selection | 72.4 | 79.5 | 82.1 | 56 ms | $0.24 / $0.45 / $0.66 |
+| Selective Context | 35.0 | 69.9 | 79.3 | 3.1 to 4.0 s | $0.30 / $0.52 / $0.71 |
+| LLMLingua-2 | 64.8 | 75.6 | 81.3 | 1.3 s | $0.27 / $0.47 / $0.66 |
+| LongLLMLingua | 70.5 | 75.4 | 77.9 | 22.5 to 44.8 s | $0.24 / $0.45 / $0.65 |
+| Custom (embedding retrieval + LLMLingua-2) | 72.8 | 76.4 | 80.7 | 2.5 to 4.2 s | $0.27 / $0.52 / $0.69 |
+| LLM summary (question-focused) | 75.4 | 78.4 | 80.2 | 15 to 21 s | $2.54 / $3.37 / $3.75 |
 
-## Setup
+How to read it:
 
-Python 3.10 or newer.
+- 95% intervals are about ±2 to ±3 points (article-level bootstrap, 2,000 resamples).
+  `results/analysis/eval_haiku_v2/paired.csv` has the question-by-question comparisons.
+- The cost is the API cost: the answer call, plus the compression calls for the LLM
+  summary. Local compression (GPT-2, XLM-RoBERTa, TinyLlama, MiniLM) is counted as time,
+  not money. Compression times were measured on the machine that ran each method, so
+  compare their order of magnitude, not their second decimal.
+- The no-passage reference uses prompt `v3`. With `v2` the model refused 45% of those
+  questions and scored 25.7%, which understates what it knows without the article.
+- With fixed-length chunks instead of sentence-aligned ones (`bm25_fixed`,
+  `embedding_fixed`) the numbers are 71.3 / 78.8 / 80.8 and 72.8 / 79.1 / 80.5.
+
+What we found:
+
+1. **Methods that use the question win at small budgets.** At 25% kept, the five
+   question-aware methods score 70.5 to 75.4; the methods that do not see the question
+   score 35.0 to 64.8.
+2. **Simple chunk selection matches the complex methods.** BM25 takes 4 ms per question
+   and no model. It is within 2 points of the custom method at 25% and above it at 50%
+   and 75%, and it is above LongLLMLingua at every budget.
+3. **BM25 and embeddings are tied.** The difference is 0.2 to 1.2 points and its interval
+   includes zero at every budget. Both are 7 to 11 points above the best truncation at
+   25% and 50% kept (the notebook has these comparisons).
+4. **The LLM summary is the most accurate at 25% but costs more than the full article**
+   ($2.54 against $0.89 per 1,000 questions), because writing the summary is itself a call.
+5. **Compression saves money, not time.** At 25% kept the API cost drops by about 74%,
+   but the answer takes about half a second at every size
+   (`results/latency/eval_haiku_v2_summary.csv`, 100 questions, one call at a time).
+6. **Deleting single tokens is risky at small budgets.** Selective Context at 25% is below
+   the no-passage reference, and 42% of its replies contain no answer letter.
+7. **A router has room to help.** If each question could use a method that answers it
+   correctly, accuracy at 25% would be 96.5% (`oracle.csv`). This is an upper bound and is
+   optimistic, because some of those correct answers are lucky guesses.
+
+![Accuracy by tokens kept](results/analysis/eval_haiku_v2/accuracy_vs_retention.png)
+
+![Accuracy by cost](results/analysis/eval_haiku_v2/accuracy_vs_cost.png)
+
+More in `results/`:
+
+| File | What it holds |
+|---|---|
+| `results/summary_eval.csv` | one row per method and budget: accuracy, interval, tokens, time, cost |
+| `results/analysis/eval_haiku_v2/` | the same summary, `paired.csv`, `oracle.csv`, and the two figures |
+| `results/analysis/eval_haiku_v2/cases_r0.25.md` | example questions: successes and failures of BM25 at 25% |
+| `results/analysis/eval_haiku_v2/evidence.csv` | whether the likely evidence chunk survived compression |
+| `results/latency/` | latency measured one call at a time |
+| `results/answers/<set>/<model>_<prompt>/` | every model answer, one JSON line per question, with its settings in `.meta.json` |
+| `notebooks/results.ipynb` | the tables and figures above, rebuilt from the saved answers |
+
+## Methods
+
+| Method | Name in the code | Uses the question | Model used to compress | Evaluated on |
+|---|---|---|---|---|
+| Full article | `full` | | none | dev, 2,086 |
+| No passage | `no_passage` | | none | dev, 2,086 |
+| Head / tail / head+tail truncation | `trunc_head`, `trunc_tail`, `trunc_headtail` | no | none | dev, 2,086 |
+| BM25 chunk selection | `bm25`, `bm25_fixed` | yes | none | dev, 2,086 |
+| Embedding chunk selection | `embedding`, `embedding_fixed` | yes | all-MiniLM-L6-v2 | dev, 2,086 |
+| Selective Context | `selective_context` | no | GPT-2 | dev, 2,086 |
+| LLMLingua-2 | `llmlingua2` | no | XLM-RoBERTa large (MeetingBank checkpoint) | dev, 2,086 |
+| LongLLMLingua | `longllmlingua` | yes | TinyLlama 1.1B | dev, 2,086 |
+| Custom | `custom` | yes | all-MiniLM-L6-v2 + XLM-RoBERTa large | dev, 2,086 |
+| Question-focused LLM summary | `llm_summary` | yes | Claude Haiku 5.5 (API) | dev, 2,086 |
+| Hybrid (BM25, then LLMLingua-2) | `hybrid` | yes | XLM-RoBERTa large | pilot only (50 questions at 25%); not in the results above |
+
+Every method is tested at 25%, 50%, and 75% of the article's tokens, counted with one
+shared tokenizer (`cl100k_base`). `*_fixed` uses fixed-length chunks; the plain name uses
+sentence/paragraph-aligned chunks. Comparing the two is the chunking ablation.
+
+Each method is one class with one method, `compress(document, question, target_ratio)`.
+`docs/INTERFACE.md` describes the interface and the two JSONL record formats.
+
+## Quick start
+
+Five minutes, no API key, no model download:
 
 ```bash
+git clone https://github.com/xinwenzhang52/coms_007.git
+cd coms_007
+python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 pip install -e .
-python experiments/download_data.py      # QuALITY train + dev into data/raw, with checksums
-cp .env.example .env                     # then put your API key in .env (never commit it)
-python -m pytest                         # needs no data, no internet, no API key
+python -m pytest                                      # 194 tests pass, 6 are skipped
+python experiments/download_data.py                   # QuALITY train + dev into data/raw
+streamlit run demo/app.py                             # opens http://localhost:8501
 ```
 
-## Run the pipeline
+Without an API key the demo offers only the mock answer model and says so. To get real
+answers, add a key (next section) and start the page again.
 
-Check the pipeline without an API key using local compression and the mock answer model:
+A first pipeline run without a key, on the 50-question pilot set:
 
 ```bash
 python experiments/run_compress.py --method trunc_head --set pilot
 python experiments/run_answer.py   --method trunc_head --set pilot --model mock
 python experiments/evaluate.py     --set pilot
 ```
+
+`evaluate.py` prints one row per method and budget and writes `results/summary_pilot.csv`.
+Rows with model `mock` are pipeline checks, not results.
+
+## Environment
+
+| Need | Details |
+|---|---|
+| Python | 3.10 or newer. Tested with 3.13 (and 3.10 for the fast methods and the demo). |
+| Packages | `requirements.txt` (unpinned). `requirements-lock.txt` lists the exact versions the tests and the demo were last run with; use it if a newer release breaks something. |
+| API key | Only for real answers and for the LLM summary. `cp .env.example .env`, then put `ANTHROPIC_API_KEY` in `.env`. The file is in `.gitignore`; never commit it. |
+| Data | `python experiments/download_data.py` downloads two files (about 20 MB) and checks their SHA-256 checksums. See `data/README.md`. |
+| Hardware | A laptop CPU is enough for truncation, BM25, embeddings, and the demo. The token-level methods run on CPU but are slow; LLMLingua-2, LongLLMLingua, and the custom method use an NVIDIA GPU or Apple MPS when there is one. |
+| Disk | Model weights are downloaded from Hugging Face on first use: all-MiniLM-L6-v2 0.1 GB, GPT-2 0.5 GB, LLMLingua-2 2.2 GB, TinyLlama 2.2 GB. Only the methods you run are downloaded. |
+
+API cost, at the prices in `experiments/config.yaml` (checked 2026-11-24):
+
+| Run | Cost |
+|---|---|
+| One demo run, 5 methods on one question | under $0.01 |
+| Pilot set, one method at one budget (50 questions) | about $0.01 to $0.05 |
+| All of dev with the full article (2,086 questions) | $1.86 |
+| All of dev with BM25 at 25 / 50 / 75% | $0.49 / $0.93 / $1.38 |
+| All of dev with the LLM summary at 25% | $5.30 |
+| Every dev run in this repository (39 runs, 81,354 answers) | about $54 |
+
+Everything except the answer step and the LLM summary runs offline once the data and the
+model weights are on disk.
+
+## Run the demo
+
+```bash
+streamlit run demo/app.py        # the page
+python demo/preflight.py         # check everything before presenting
+```
+
+Pick a question, how many tokens to keep, and the methods to compare, then press **Run**.
+The page runs the real pipeline and shows a card per method (correct or wrong, tokens,
+cost, time), a map of which parts of the article each method kept, and a detail table.
+Each card says whether it was run live or read from the saved evaluation run. A second
+tab shows the results on all of dev.
+
+What to expect with an API key, the first sample question, and 25% kept: the run finishes
+in about two seconds; keeping the start is wrong, and the full article, keeping the end,
+BM25, and embeddings are correct. Model answers can vary a little between runs.
+
+`demo/sample_inputs.json` holds the five sample questions. `demo/README.md` has a
+three-minute script, how to run the slow methods live, and what to do if something fails.
+
+## Reproduce the results
+
+**Without an API key.** Every model answer is saved in `results/answers/`, so the tables
+and figures can be rebuilt from them in a few seconds:
+
+```bash
+python experiments/evaluate.py --set eval                  # writes results/summary_eval.csv
+python experiments/analyze.py  --set eval --model haiku    # writes results/analysis/eval_haiku_v2/
+pip install notebook && jupyter notebook notebooks/results.ipynb   # the same numbers, step by step
+```
+
+**From scratch, with an API key.** One command runs compression, answering, and the
+summary for the fast methods:
+
+```bash
+python experiments/run_all.py --methods trunc_head trunc_tail trunc_headtail bm25 bm25_fixed embedding embedding_fixed --set eval --workers 8
+python experiments/run_answer.py --method no_passage --set eval --model haiku --prompt v3 --workers 4
+python experiments/analyze.py --set eval --model haiku
+```
+
+The token-level methods and the LLM summary are run one method at a time (see
+[Run the pipeline](#run-the-pipeline)); they take hours on all of dev.
+
+What is fixed, and where it is recorded:
+
+| Setting | Value | Where |
+|---|---|---|
+| Data | QuALITY v1.0.1, HTML-stripped, with checksums | `experiments/download_data.py`, `data/README.md` |
+| Question sets | fixed lists of question ids, with the seed that made them | `data/*.json`, `experiments/config.yaml` |
+| Answer model | `claude-haiku-5-5`, thinking off, 16 output tokens | `experiments/config.yaml` |
+| Prompt | `v2` (forced choice); `v3` for the no-passage reference only | `src/pcqa/prompts.py` |
+| Budgets | 25%, 50%, 75% of `cl100k_base` tokens | `experiments/config.yaml` |
+| Method settings | chunk size 128 tokens, BM25 k1 = 1.5 and b = 0.75, model names | `src/pcqa/compressors/`, and the `meta` field of every compressed record |
+| Per-run settings | model id, prompt version, answer settings, prices, date | the `.meta.json` next to every answer file |
+| Statistics | article-level bootstrap, 2,000 resamples, fixed seed | `src/pcqa/stats.py` |
+
+Limits to reproduction:
+
+- The answer model does not accept a temperature, so a rerun can change a small share of
+  answers. The saved answers are the ones behind the reported numbers.
+- The compressed passages (`results/compressed/`) are not committed, except for
+  LongLLMLingua, because they repeat the article text. Compression is deterministic for
+  truncation and BM25; the model-based methods can differ slightly across devices and
+  library versions.
+- `find_cases.py` needs the compressed files, so run it on a machine that has them.
+
+### Question sets
+
+| Set | Split | Questions | Use |
+|---|---|---|---|
+| `pilot` | train | 50 (10 articles) | pipeline checks, quick looks |
+| `tune` | train | 422 (25 articles, none from the pilot) | chunk size, prompt, and other choices |
+| `eval` | dev | 2,086 (all 115 articles) | held-out evaluation; run once, with final settings |
+| `eval_core` | dev | 720 (40 articles) | a fixed part of dev for methods too slow for all of it |
+
+Nothing is tuned on dev. The lists are in `data/` and can be rebuilt with
+`experiments/make_pilot.py` and `experiments/make_question_set.py` (the seeds are stored
+in each file).
+
+### Answer prompt
+
+The default prompt (`v2`) is forced choice: the model must always give a letter, and adds
+a question mark when the passage lacks the evidence (`B?`). One call then gives accuracy
+and the share of answers marked unsure. Prompt `v1` let the model refuse; a refusal
+counted as wrong, which hurt truncation most. Answers are stored per prompt version
+(`results/answers/<set>/haiku_v2/`), so the versions are never mixed.
+
+## Run the pipeline
 
 With a real model (put `ANTHROPIC_API_KEY` in `.env` first; try `--limit 3` on the first run):
 
@@ -72,8 +274,11 @@ python experiments/run_compress.py --method bm25 --set pilot --ratios 0.25
 python experiments/run_answer.py   --method bm25 --set pilot --ratios 0.25 --model haiku
 ```
 
+`run_answer.py` can be re-run safely; it skips questions that already have an answer.
+
 Use `--method selective_context` to run Selective Context. Its first run downloads
-GPT-2 from Hugging Face. Compression runs locally and needs no API key.
+GPT-2 from Hugging Face. Compression runs locally and needs no API key. The same holds
+for `llmlingua2`, `longllmlingua`, and `custom` with their own models.
 
 Use `--method hybrid` to run BM25 retrieval followed by LLMLingua-2. Retrieval
 uses up to twice the final token budget, capped at the midpoint between the final
@@ -81,9 +286,7 @@ and original lengths. Set `--param retrieval_method=embedding --tag embedding` t
 try embedding retrieval instead. The output records both budgets and measures the
 combined compression time.
 
-`run_answer.py` can be re-run safely; it skips questions that already have an answer.
-
-### Evaluate truncation and question-focused summaries
+### Truncation and question-focused summaries
 
 Truncation runs locally. For `llm_summary`, Claude reads each original article and
 question and writes a summary within the shared token budget. The answer model
@@ -96,8 +299,7 @@ It splits long articles into sentence-aligned sections of about 2,000 `cl100k_ba
 tokens, allocates the requested retention budget across sections, and makes one
 summary call per section. If a draft is short, it fills the remaining budget with
 source sentences that overlap with the question; this avoids extra expansion calls
-and is recorded as `fallback_fill` in the metadata. The answer stage also uses
-Claude Haiku 5.5, and compression and answering costs are recorded separately.
+and is recorded as `fallback_fill` in the metadata.
 
 With a funded key, check the summarizer on three pilot questions at 25%:
 
@@ -106,10 +308,7 @@ python experiments/run_compress.py --method llm_summary --set pilot --ratios 0.2
 python experiments/run_answer.py --method llm_summary-single-call-target-25 --set pilot --ratios 0.25 --limit 3 --model haiku
 ```
 
-For a 25% dev comparison, the repo already contains answers for `trunc_head`.
-Generate any missing truncation files with `run_compress.py --method trunc_tail
---set eval --ratios 0.25` and the same command for `trunc_headtail`. Then use
-the same 2,086 questions and answer model for the remaining methods:
+On all of dev at 25%:
 
 ```bash
 python experiments/run_compress.py --method llm_summary --set eval --ratios 0.25
@@ -157,14 +356,11 @@ Clean latency numbers (one call at a time, no retries, methods interleaved):
 python experiments/measure_latency.py --set eval --n 100
 ```
 
-The no-passage floor with the stricter prompt `v3` (use `v3` for this baseline only):
+The no-passage reference with the stricter prompt `v3` (use `v3` for this baseline only):
 
 ```bash
 python experiments/run_answer.py --method no_passage --set eval --model haiku --prompt v3 --workers 4
 ```
-
-`--workers` sends several questions at a time. Use `--workers 1` (the default) when you
-want latency numbers, because parallel calls can slow each other down.
 
 Trying another setting without overwriting earlier runs:
 
@@ -172,83 +368,148 @@ Trying another setting without overwriting earlier runs:
 python experiments/run_compress.py --method bm25 --set tune --ratios 0.25 --param chunk_tokens=64 --tag c64
 python experiments/run_answer.py   --method bm25-c64 --set tune --ratios 0.25 --model haiku --workers 8
 ```
-Rows with model `mock` are pipeline checks, not results.
 
-## Run the demo
+## Tests
 
 ```bash
-streamlit run demo/app.py        # the page
-python demo/preflight.py         # check everything before presenting
+python -m pytest            # about 40 seconds; needs no data, no internet, no API key
+python -m pytest tests/test_demo_smoke.py -v
 ```
 
-Pick a question, how many tokens to keep, and the methods to compare, then press **Run**.
-The page runs the real pipeline and shows the answers side by side with the tokens sent,
-the cost, the time, and a map of which parts of the article each method kept. Each row
-says whether it was run live or read from the saved evaluation run. Without
-`ANTHROPIC_API_KEY` the page offers only the mock answer model and says so.
+194 tests pass and 6 are skipped (contract tests that do not apply to question-aware
+methods). The tests build a small synthetic data set and use fake models, so they never
+download weights or call the API.
 
-`demo/README.md` has a three-minute script and what to do if something fails.
+| Kind | Files | What they check |
+|---|---|---|
+| Unit | `test_tokens.py`, `test_retrieval.py`, `test_prompts.py`, `test_stats.py`, `test_io.py`, `test_data.py`, `test_demo_logic.py` | token counting and truncation, chunking and BM25 scores, prompt building and answer parsing, the bootstrap, record validation, data loading, the demo's logic |
+| Contract | `test_compressors.py` | every registered method obeys the shared interface: stays within the budget, returns text from the article, records its time, rejects a bad ratio |
+| Method | `test_hybrid.py`, `test_selective_context.py`, `test_longllmlingua_cache.py` | method-specific behavior, with small fake models |
+| Integration | `test_pipeline.py`, `test_scripts.py` | compress, then answer, then evaluate, through the library and through the command-line scripts, including resuming an interrupted run |
+| Demo smoke | `test_demo_smoke.py` | the page starts, runs every fast method, shows cards and maps, falls back when the API fails, and works without a key |
 
-## Question sets
+Run `python -m pytest` before you push.
 
-| Set | Split | Questions | Use |
-|---|---|---|---|
-| `pilot` | train | 50 (10 articles) | pipeline checks, quick looks |
-| `tune` | train | 422 (25 articles, none from the pilot) | chunk size, prompt, and other choices |
-| `eval` | dev | 2,086 (all 115 articles) | held-out evaluation; run once, with final settings |
-| `eval_core` | dev | 720 (40 articles) | methods too slow for all of dev; every method is compared here |
+## Performance
 
-Nothing is tuned on dev. The lists are in `data/` and can be rebuilt with
-`experiments/make_pilot.py` and `experiments/make_question_set.py` (the seeds are stored
-in each file).
+Measured on all of dev (`results/summary_eval.csv`) and one call at a time
+(`results/latency/`):
 
-## Answer prompt
+- **Compression time spans four orders of magnitude**: 1 ms for truncation, 4 ms for BM25,
+  56 ms for embeddings, 1 to 4 s for LLMLingua-2, Selective Context, and the custom
+  method, and 22 to 45 s for LongLLMLingua.
+- **The answer call takes about 0.5 s at every prompt size** when calls are made one at a
+  time, so compression does not buy latency here; it buys cost, which falls in step with
+  the tokens sent (about 74%, 50%, and 26% lower at 25%, 50%, and 75% kept).
 
-The default prompt (`v2`) is forced choice: the model must always give a letter, and adds
-a question mark when the passage lacks the evidence (`B?`). One call then gives accuracy
-and the share of answers marked unsure. Prompt `v1` let the model refuse; a refusal
-counted as wrong, which hurt truncation most. Answers are stored per prompt version
-(`results/answers/<set>/haiku_v2/`), so the two are never mixed.
+What the code does to stay fast and cheap:
+
+- **Compress once, answer many times.** Compressed passages are written to JSONL, so the
+  answer step, a second prompt version, or another answer model reuse them without
+  compressing again.
+- **Runs resume.** `run_answer.py` and the API-based compression skip work that is already
+  on disk, so an interrupted run of thousands of calls loses nothing.
+- **Parallel API calls.** `--workers N` sends N questions at a time; the demo sends the
+  prompts of all selected methods at once.
+- **BM25 without a dependency or an index.** Scores are computed over the chunks of one
+  article in a few milliseconds, with no stop-word list and no model.
+- **One batch per question for embeddings.** The question and all chunks of the article
+  are encoded in a single call to the model.
+- **Models load once.** A compressor loads its weights on first use and keeps them; the
+  demo caches compressors and API clients between runs; the tokenizer is cached.
+- **Small replies.** Thinking is off and the reply is capped at 16 tokens, so the cost of
+  a question is almost entirely its input tokens.
+- **Honest timing.** Latencies recorded during parallel runs are distorted by rate
+  limits, so `measure_latency.py` times calls one at a time with the methods interleaved.
+
+Not done: the Batch API (half the price) and prompt caching were not used, and
+compression is not batched across questions.
+
+## Error handling
+
+- **Inputs are checked where they enter.** A retention ratio outside (0, 1], an unknown
+  method or question set, a missing data file, or a question id that is not in the split
+  raises an error that names the problem and, where it helps, the fix.
+- **Records are validated.** Every compressed and answer record is checked against the
+  schema in `docs/INTERFACE.md` when it is read; a file from another schema version is
+  rejected instead of being mixed in.
+- **API failures do not lose work.** The client retries transient errors; answers are
+  written as they arrive; rerunning the command continues from the last saved question.
+- **Unparseable replies are counted, not hidden.** A reply with no answer letter is
+  scored as wrong and reported as `unparsed_rate` in the summary.
+- **The demo keeps going.** Each method runs on its own: if one fails, the others finish
+  and the page says why. An API call waits at most 30 seconds; after that the page shows
+  a backup of an earlier live run, or the saved evaluation answer, and labels it.
+  Without a key it offers only the mock model and says its answers are placeholders.
+- **Setup is checked before it matters.** `demo/preflight.py` and the page's "Setup check"
+  report a missing key, package, data file, or model before you press Run.
+
+## Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| `ModuleNotFoundError: No module named 'pcqa'` | Run `pip install -e .` in the repository root, in the same environment that runs the command. |
+| `... not found. See data/README.md for download instructions.` | Run `python experiments/download_data.py`. |
+| Checksum error after the download | Delete `data/raw/` and download again; the file was cut off or changed. |
+| The demo offers only "mock" | `.env` is missing or has no `ANTHROPIC_API_KEY`. Copy `.env.example` to `.env`, add the key, and start the page again. |
+| Authentication or credit error from the API | Check the key and the account balance, then rerun the same command; it resumes. |
+| Rate-limit errors or very slow answers in a large run | Lower `--workers` (try 4, then 1). Do not read latency from parallel runs. |
+| A run stopped half way | Rerun the same command. Finished questions are skipped. |
+| First run of a method hangs for minutes | It is downloading model weights (up to 2.2 GB). Later runs start at once. |
+| Out of memory with LLMLingua-2, the custom method, or LongLLMLingua | Run one method at a time and close other programs; use `--limit` for a short check; or run it on a machine with a GPU (for example Colab). |
+| `ValueError: too many values to unpack` in LongLLMLingua | Update the repository: the wrapper in `src/pcqa/compressors/longllmlingua.py` handles the cache format of transformers 5. |
+| Streamlit: "Port 8501 is already in use" | Another copy is running. Stop it, or use `streamlit run demo/app.py --server.port 8502`. |
+| A slow method shows "No result" in the demo | It has no saved answer for that question (the hybrid method has none). Turn on "Run slow methods live", or leave that method out. |
+| A slow method shows a card but no map | Only its answer was saved. Run `python demo/save_passages.py` once to save its passages. |
+| A package update broke something | Install the tested versions: `pip install -r requirements-lock.txt`. |
+| The numbers differ slightly from the table after a rerun | Expected: the answer model is not deterministic. The saved answers in `results/answers/` are the reported ones. |
+
+`demo/README.md` has more on recovering during a live demo.
 
 ## Layout
 
 ```
-src/pcqa/            shared library: interface, tokenizer, data, prompt, answer models, stats
-src/pcqa/compressors one module per method family
-experiments/         config.yaml and the scripts for steps 1-3
-demo/                Streamlit app and its sample questions
-data/                pilot question list; raw data is downloaded, not committed
-results/             answer files, summaries, figures (compressed text is not committed)
-docs/                INTERFACE.md (read this first), TA_FEEDBACK.md
-tests/               unit, integration, and demo smoke tests
+README.md               this file
+requirements.txt        dependencies; requirements-lock.txt has the tested versions
+.env.example            placeholder settings; copy to .env (never committed)
+src/pcqa/               shared library: interface, tokenizer, data, prompts, answer models,
+                        pipeline, statistics, and the logic behind the demo
+src/pcqa/compressors/   one module per method family
+experiments/            config.yaml and the scripts for each step
+demo/                   Streamlit page, sample questions, preflight check
+data/                   question-id lists and data instructions; raw data is downloaded
+results/                saved answers, summaries, analysis tables, figures
+notebooks/              results.ipynb: tables and figures from the saved answers
+docs/                   INTERFACE.md (read this first), TA_FEEDBACK.md
+tests/                  unit, integration, and demo smoke tests
 ```
+
+The page (`demo/app.py`) holds only layout; its logic is in `src/pcqa/demo.py`, and both
+the demo and the experiments call the same compressors and the same answer code.
+
+## Limitations
+
+- One answer model (Claude Haiku 5.5), one data set, and multiple-choice questions only.
+  The ranking of methods may differ for a larger model or for open-ended answers.
+- The answer model is not deterministic, and each configuration was run once on dev.
+- Retrieval methods keep whole chunks, so they use a little less than the budget
+  (about 24% at a 25% target); LLMLingua-2 undershoots more (22% at 25%). The summary
+  records the share actually kept, and the first figure plots against it.
+- The chunk size (128 tokens) and the BM25 parameters are defaults, not tuned values.
+- Compression times come from different machines for different methods.
+- The no-passage reference is 43.7% with prompt `v3`; with `v2` it is 25.7% because the
+  model refused 45% of the questions.
+- The evidence chunk in `find_cases.py` is a BM25 guess, not an annotation.
+- The hybrid method was run on the pilot set only and is not part of the comparison.
+- The routing upper bound is an oracle. No router was trained.
+
+`docs/TA_FEEDBACK.md` lists the feedback from the proposal discussion and where each
+point is addressed.
 
 ## Working together
 
-1. Code against the interface in `docs/INTERFACE.md`. Until a real method is ready, use
-   `trunc_head` as a stand-in.
+1. Code against the interface in `docs/INTERFACE.md`.
 2. Hand over work through JSONL files only.
 3. Each method lives in its own module, and everyone commits their own work from their
    own account.
-4. Run `python -m pytest` before you push. Compressor contract tests run offline.
-   Use pilot runs to exercise LLMLingua methods with real model weights.
-
-## Known gaps
-
-- Prompt `v2` has been tested with a fake API client only. Check it on the pilot before
-  a large run: the unsure rate for truncation at 25% should be near the refusal rate
-  seen with `v1` (13 of 50).
-- The embedding methods run with the real model (`sentence-transformers/all-MiniLM-L6-v2`,
-  downloaded on first use). The unit tests use a small fake encoder instead.
-- Retrieval methods keep whole chunks, so they use a little less than the budget
-  (about 23-24% at a 25% target). Plot against the actual retention, which is recorded.
-- The chunk size (128 tokens) is a default, not a tuned value. Tune it on the pilot set only.
-- The answer settings in `experiments/config.yaml` (thinking off, 16 output tokens) are a
-  proposal. Agree on them as a team before the main evaluation, then keep them fixed.
-- The answer step uses parallel calls, not the Batch API (which is half the price).
-- Latencies recorded during parallel runs (`e2e s` in the summary of large runs) are
-  distorted by rate limits. Report latency from `measure_latency.py` instead.
-- With prompt `v2` the model still refused on 45% of the no-passage questions, so that
-  row (25.7%) is a lower bound, not the true floor. Prompt `v3` is meant to fix this.
-- The evidence chunk in `find_cases.py` is a BM25 guess, not an annotation.
-- `requirements.txt` is not pinned yet; pin the tested versions before the final submission.
+4. Run `python -m pytest` before you push.

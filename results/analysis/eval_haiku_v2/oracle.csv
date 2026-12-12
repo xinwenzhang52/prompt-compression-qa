@@ -1,4 +1,4 @@
 target_ratio,n_methods,n_questions,best_single_method,best_single_accuracy,oracle_accuracy,full_article_accuracy,methods
-0.25,5,2086,embedding_fixed,0.7277085330776606,0.9117929050814957,0.8326941514860978,bm25 bm25_fixed embedding embedding_fixed trunc_head
-0.5,5,2086,embedding,0.7948226270373921,0.9232981783317353,0.8326941514860978,bm25 bm25_fixed embedding embedding_fixed trunc_head
-0.75,5,2086,embedding,0.8207094918504314,0.9103547459252157,0.8326941514860978,bm25 bm25_fixed embedding embedding_fixed trunc_head
+0.25,12,2086,llm_summary-single-call-target-25,0.7535953978907,0.9645254074784276,0.8326941514860978,bm25 bm25_fixed custom embedding embedding_fixed llm_summary-single-call-target-25 llmlingua2 longllmlingua selective_context trunc_head trunc_headtail trunc_tail
+0.5,12,2086,embedding,0.7948226270373921,0.9659635666347076,0.8326941514860978,bm25 bm25_fixed custom embedding embedding_fixed llm_summary-single-call-target-50 llmlingua2 longllmlingua selective_context trunc_head trunc_headtail trunc_tail
+0.75,12,2086,embedding,0.8207094918504314,0.9578139980824545,0.8326941514860978,bm25 bm25_fixed custom embedding embedding_fixed llm_summary-single-call-target-75 llmlingua2 longllmlingua selective_context trunc_head trunc_headtail trunc_tail

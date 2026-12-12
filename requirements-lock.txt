@@ -1,0 +1,19 @@
+# The exact versions the tests, the demo, and every local method were last run with
+# (Python 3.13.18, December 2026). requirements.txt is unpinned; install from this file
+# if a newer release breaks something:
+#
+#     pip install -r requirements-lock.txt
+#
+# On Python 3.10 use requirements.txt instead: some of these versions need Python 3.11
+# or newer (the demo was also checked with Python 3.10 and streamlit 1.65.0).
+numpy==2.5.3
+PyYAML==6.0.3
+tiktoken==0.14.0
+anthropic==2.13.0
+streamlit==1.67.0
+pytest==9.1.1
+matplotlib==3.11.2
+sentence-transformers==6.3.0
+torch==2.15.0
+transformers==5.25.0
+llmlingua==0.2.2
