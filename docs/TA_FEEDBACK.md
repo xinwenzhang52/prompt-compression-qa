@@ -1,7 +1,7 @@
 # TA feedback
 
-From the proposal discussion in the week of October 16-23, 2026, as noted by the team
-afterwards. TA name and date: to fill in.
+From the proposal discussion with our TA, Himanshu Jhawar, on October 22, 2026, as noted by
+the team afterwards.
 
 The final grading considers whether this feedback was addressed. Each row points to the
 evidence in this repository. Numbers are for all 2,086 dev questions with Claude Haiku 5.5.
