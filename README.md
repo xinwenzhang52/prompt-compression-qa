@@ -196,7 +196,7 @@ cd coms_007
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 pip install -e .
-python -m pytest                                      # 194 tests pass, 6 are skipped
+python -m pytest                                      # 195 tests pass, 6 are skipped
 python experiments/download_data.py                   # QuALITY train + dev into data/raw
 streamlit run demo/app.py                             # opens http://localhost:8501
 ```
@@ -461,9 +461,9 @@ python -m pytest            # under a minute; needs no data, no internet, no API
 python -m pytest tests/test_demo_smoke.py -v
 ```
 
-194 tests pass and 6 are skipped (contract tests that do not apply to question-aware
-methods). The tests build a small synthetic data set and use fake models, so they never
-download weights or call the API.
+195 tests pass and 6 are skipped (contract tests that do not apply to question-aware
+methods). Without `torch` installed, two more are skipped and 193 pass. The tests build a
+small synthetic data set and use fake models, so they never download weights or call the API.
 
 | Kind | Files | What they check |
 |---|---|---|
