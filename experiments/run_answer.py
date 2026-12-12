@@ -101,6 +101,8 @@ def main() -> None:
         if n_new:
             settings = {k: v for k, v in config["answer"].items() if k != "models"}
             settings["prompt_version"] = answerer.prompt_version
+            for key in ("thinking", "effort"):  # what was sent, if the model overrides the shared value
+                settings[key] = getattr(answerer, key, settings.get(key))
             meta = {
                 "method": args.method,
                 "target_ratio": ratio,

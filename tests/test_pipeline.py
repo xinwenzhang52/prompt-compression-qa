@@ -121,6 +121,22 @@ def test_config_settings_reach_the_answerer(monkeypatch):
     assert answerer.prompt_version == config["answer"]["prompt_version"] == "v2"
 
 
+def test_a_model_can_override_the_shared_thinking_setting(monkeypatch):
+    import anthropic
+
+    from pcqa.answer import make_answerer
+    from pcqa.config import load_config
+
+    monkeypatch.setattr(anthropic, "Anthropic", lambda **kwargs: FakeClient())
+    config = load_config()
+    sonnet = make_answerer("sonnet", config)
+    assert sonnet.model_id == "claude-sonnet-5-5"
+    assert config["answer"]["thinking"] == "disabled" and sonnet.thinking == "between_tools"
+    assert sonnet.max_tokens == config["answer"]["max_tokens"]  # everything else is shared
+    assert sonnet.input_usd_per_mtok == 2.00 and sonnet.output_usd_per_mtok == 10.00
+    assert make_answerer("haiku", config).thinking == "disabled"
+
+
 def test_unsure_answers_and_prompt_version_are_recorded(articles):
     article = articles[0]
     question = article.questions[0]  # gold "B"

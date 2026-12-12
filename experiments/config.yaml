@@ -53,6 +53,15 @@ answer:
       # page (platform.claude.com/docs/en/about-claude/pricing), checked 2026-11-24.
       input_usd_per_mtok: 0.10
       output_usd_per_mtok: 0.50
+    # Second answer model, run on the eval_core subset only (see the README). Same prompt
+    # and output limit as Haiku. Sonnet 5.5 rejects thinking "disabled"; the API's value
+    # for "does not think before responding" on this model is "between_tools".
+    # Prices from the same page, checked 2026-12-11.
+    sonnet:
+      id: claude-sonnet-5-5
+      thinking: between_tools
+      input_usd_per_mtok: 2.00
+      output_usd_per_mtok: 10.00
 
 method_params:
   llm_summary:

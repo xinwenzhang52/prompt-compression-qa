@@ -26,7 +26,8 @@ separately. The demo runs the same code as the experiments.
 
 All 2,086 questions of the QuALITY dev split (115 articles), answered by Claude Haiku 5.5
 (`claude-haiku-5-5`, thinking off, one-letter answer, prompt `v2`). Accuracy in percent.
-The full table with confidence intervals is `results/summary_eval.csv`.
+The full table with confidence intervals is `results/summary_eval.csv`. A check with a
+second answer model is [further down](#a-second-answer-model-claude-sonnet-55).
 
 | Method | 25% kept | 50% kept | 75% kept | Compression time per question | API cost per 1,000 questions (25 / 50 / 75%) |
 |---|---|---|---|---|---|
@@ -98,6 +99,36 @@ Hard questions lose more under compression: at 25% kept, BM25 is 13.7 points bel
 full article on hard questions and 10.4 points below on easy ones. Every method and both
 columns are in `results/summary_eval.csv` (`accuracy_hard`, `accuracy_easy`).
 
+### A second answer model: Claude Sonnet 5.5
+
+To check that the ranking does not depend on one answer model, we ran Claude Sonnet 5.5
+(`claude-sonnet-5-5`) on `eval_core`, a fixed subset of dev (720 questions, 40 articles),
+with the full article and three methods at 25% kept. Both models read exactly the same
+passages and the same prompt. Accuracy in percent on those 720 questions:
+
+| Setting | Haiku 5.5 | Sonnet 5.5 | API cost per 1,000 questions (Haiku / Sonnet) |
+|---|---|---|---|
+| Full article | 84.6 | 93.1 | $0.83 / $16.68 |
+| Keep the end, 25% | 64.0 | 76.2 | $0.23 / $4.54 |
+| BM25 chunk selection, 25% | 72.6 | 83.8 | $0.22 / $4.40 |
+| Embedding chunk selection, 25% | 73.1 | 82.8 | $0.22 / $4.42 |
+
+- **The ranking holds.** With Sonnet, chunk selection is 7.5 points (BM25, interval +4.1
+  to +10.8) and 6.5 points (embeddings, +2.6 to +10.3) above the best truncation; with
+  Haiku on the same questions the gaps are 8.6 and 9.0.
+- **BM25 and embeddings are still tied**: -1.0 points with Sonnet (interval -3.6 to +1.7).
+- **Compression still costs accuracy**: BM25 at 25% is 9.3 points below the full article
+  with Sonnet and 11.9 points below with Haiku.
+- **A larger model on a quarter of the text is not the cheaper route.** Sonnet with BM25
+  at 25% (83.8) reaches about the accuracy of Haiku with the full article (84.6), at five
+  times the cost.
+
+Limits: one budget (25%), three methods, 720 questions, one run. The answers are in
+`results/answers/eval_core/sonnet_v2/` and the summary in `results/summary_eval_core.csv`;
+the Haiku column is the dev run restricted to the same questions (the notebook computes it).
+Sonnet 5.5 does not accept the thinking value `disabled`; its setting for "does not think
+before responding" is `between_tools` (see `experiments/config.yaml`).
+
 ![Accuracy by tokens kept](results/analysis/eval_haiku_v2/accuracy_vs_retention.png)
 
 ![Accuracy by cost](results/analysis/eval_haiku_v2/accuracy_vs_cost.png)
@@ -111,6 +142,7 @@ More in `results/`:
 | `results/analysis/eval_haiku_v2/cases_r0.25.md` | example questions: successes and failures of BM25 at 25% |
 | `results/analysis/eval_haiku_v2/evidence.csv` | whether the likely evidence chunk survived compression |
 | `results/latency/` | latency measured one call at a time |
+| `results/summary_eval_core.csv`, `results/answers/eval_core/sonnet_v2/` | the Sonnet 5.5 check on the 720-question subset |
 | `results/answers/<set>/<model>_<prompt>/` | every model answer, one JSON line per question, with its settings in `.meta.json` |
 | `notebooks/results.ipynb` | the tables and figures above, rebuilt from the saved answers |
 
@@ -186,7 +218,8 @@ API cost, at the prices in `experiments/config.yaml` (checked 2026-11-24):
 | All of dev with the full article (2,086 questions) | $1.86 |
 | All of dev with BM25 at 25 / 50 / 75% | $0.49 / $0.93 / $1.38 |
 | All of dev with the LLM summary at 25% | $5.30 |
-| Every dev run in this repository (39 runs, 81,354 answers) | about $54 |
+| Every Haiku dev run in this repository (39 runs, 81,354 answers) | about $54 |
+| The Sonnet 5.5 check (4 runs of 720 questions) | $21.62 |
 
 Everything except the answer step and the LLM summary runs offline once the data and the
 model weights are on disk.
@@ -234,13 +267,27 @@ python experiments/analyze.py --set eval --model haiku
 The token-level methods and the LLM summary are run one method at a time (see
 [Run the pipeline](#run-the-pipeline)); they take hours on all of dev.
 
+The Sonnet check on the subset (about $22):
+
+```bash
+for method in full trunc_tail bm25 embedding; do
+  python experiments/run_compress.py --method "$method" --set eval_core --ratios 0.25
+  python experiments/run_answer.py   --method "$method" --set eval_core --ratios 0.25 --model sonnet --workers 8
+done
+python experiments/evaluate.py --set eval_core
+```
+
+If a run reports rate-limit failures, run the same command again; it fills in what is
+missing. In our run the passages were those of the Haiku dev run, restricted to the
+subset (the token counts match for all 720 questions in each setting).
+
 What is fixed, and where it is recorded:
 
 | Setting | Value | Where |
 |---|---|---|
 | Data | QuALITY v1.0.1, HTML-stripped, with checksums | `experiments/download_data.py`, `data/README.md` |
 | Question sets | fixed lists of question ids, with the seed that made them | `data/*.json`, `experiments/config.yaml` |
-| Answer model | `claude-haiku-5-5`, thinking off, 16 output tokens | `experiments/config.yaml` |
+| Answer model | `claude-haiku-5-5`, thinking off, 16 output tokens (`claude-sonnet-5-5` for the subset check) | `experiments/config.yaml` |
 | Prompt | `v2` (forced choice); `v3` for the no-passage reference only | `src/pcqa/prompts.py` |
 | Budgets | 25%, 50%, 75% of `cl100k_base` tokens | `experiments/config.yaml` |
 | Method settings | chunk size 128 tokens, BM25 k1 = 1.5 and b = 0.75, model names | `src/pcqa/compressors/`, and the `meta` field of every compressed record |
@@ -264,7 +311,7 @@ Limits to reproduction:
 | `pilot` | train | 50 (10 articles) | pipeline checks, quick looks |
 | `tune` | train | 422 (25 articles, none from the pilot) | chunk size, prompt, and other choices |
 | `eval` | dev | 2,086 (all 115 articles) | held-out evaluation; run once, with final settings |
-| `eval_core` | dev | 720 (40 articles) | a fixed part of dev for methods too slow for all of it |
+| `eval_core` | dev | 720 (40 articles) | a fixed part of dev: the check with a second answer model; also meant for methods too slow for all of dev |
 
 Nothing is tuned on dev. The lists are in `data/` and can be rebuilt with
 `experiments/make_pilot.py` and `experiments/make_question_set.py` (the seeds are stored
@@ -510,9 +557,10 @@ the demo and the experiments call the same compressors and the same answer code.
 
 ## Limitations
 
-- One answer model (Claude Haiku 5.5), one data set, and multiple-choice questions only.
-  The proposal also planned Claude Sonnet 5.5 on a subset; that run was not made. The
-  ranking of methods may differ for a larger model or for open-ended answers.
+- One data set and multiple-choice questions only. Every method was run with Claude
+  Haiku 5.5; Claude Sonnet 5.5 was run on a 720-question subset for three methods at 25%
+  only. The token-level methods were not checked with the larger model, and the ranking
+  may differ for open-ended answers.
 - The answer model is not deterministic, and each configuration was run once on dev.
 - Retrieval methods keep whole chunks, so they use a little less than the budget
   (about 24% at a 25% target); LLMLingua-2 undershoots more (22% at 25%). The summary
@@ -541,8 +589,8 @@ the demo and the experiments call the same compressors and the same answer code.
 | Interactive web demo showing compressed context, answers, tokens, cost, and latency | Done | `demo/`, [Run the demo](#run-the-demo) |
 | Reproducible repository with configurations, results, tests, README and tutorial; a fresh-environment check | Done; the quick start and the rebuild of the results were checked in a fresh clone | this file |
 | A labeled replay or recording in case the API fails | Done: the demo falls back to a labeled backup or saved answer | `demo/README.md` |
-| Answer models: Claude Haiku 5.5 and Claude Sonnet 5.5 | **Changed: Haiku 5.5 only.** The planned Sonnet run on a shared subset was not made, so the results hold for one answer model. | [Limitations](#limitations) |
-| Batch processing where suitable, within a $60 API budget | The runs cost about $54 with parallel calls; the Batch API was not used. | [Environment](#environment) |
+| Answer models: Claude Haiku 5.5, and Claude Sonnet 5.5 on a shared subset | Done. Haiku on all of dev for every method; Sonnet on a fixed 720-question subset for the full article, the best truncation, BM25, and embeddings at 25%. | [A second answer model](#a-second-answer-model-claude-sonnet-55) |
+| Batch processing where suitable, within a $60 API budget | **Over budget:** about $54 for the Haiku runs and $21.62 for the Sonnet check, with parallel calls. The Batch API was not used. | [Environment](#environment) |
 
 `docs/TA_FEEDBACK.md` lists the feedback from the proposal discussion and where each
 point is addressed.

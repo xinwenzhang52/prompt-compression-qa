@@ -33,7 +33,7 @@ Each file is a fixed list of question ids, with the seed that produced it.
 |---|---|---|---|---|
 | `pilot_question_ids.json` | train | 50 (10 articles), seed 7 | pipeline checks and cost estimates; not for reported results | `python experiments/make_pilot.py` |
 | `tune_question_ids.json` | train | 422 (25 articles, none from the pilot), seed 11 | chunk size, prompts, and other choices | `python experiments/make_question_set.py --split train --n-articles 25 --seed 11 --exclude data/pilot_question_ids.json --out data/tune_question_ids.json` |
-| `eval_core_question_ids.json` | dev | 720 (40 articles), seed 13 | a fixed part of dev for methods too slow for all of it | `python experiments/make_question_set.py --split dev --n-articles 40 --seed 13 --out data/eval_core_question_ids.json` |
+| `eval_core_question_ids.json` | dev | 720 (40 articles), seed 13 | a fixed part of dev: used for the check with a second answer model, and meant for methods too slow for all of dev | `python experiments/make_question_set.py --split dev --n-articles 40 --seed 13 --out data/eval_core_question_ids.json` |
 
 The held-out evaluation set (`eval`) is every dev question, so it needs no list.
 Whole articles are taken because the confidence intervals resample articles.

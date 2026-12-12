@@ -68,8 +68,8 @@ class AnthropicAnswerer:
         client=None,
     ):
         system_prompt(prompt_version)  # fail early on an unknown version
-        if thinking not in (None, "disabled", "adaptive"):
-            raise ValueError(f"thinking must be 'disabled', 'adaptive', or None, got {thinking!r}")
+        if thinking not in (None, "disabled", "adaptive", "between_tools"):
+            raise ValueError(f"thinking must be 'disabled', 'adaptive', 'between_tools', or None, got {thinking!r}")
         if client is None:
             import anthropic
 
@@ -141,8 +141,9 @@ def make_answerer(
         model_id=model["id"],
         max_tokens=answer_cfg["max_tokens"],
         temperature=answer_cfg.get("temperature"),
-        thinking=answer_cfg.get("thinking"),
-        effort=answer_cfg.get("effort"),
+        # A model can set its own value: the API names "no thinking" differently per model.
+        thinking=model.get("thinking", answer_cfg.get("thinking")),
+        effort=model.get("effort", answer_cfg.get("effort")),
         prompt_version=prompt_version,
         input_usd_per_mtok=model.get("input_usd_per_mtok"),
         output_usd_per_mtok=model.get("output_usd_per_mtok"),

@@ -1,0 +1,24 @@
+{
+  "method": "full",
+  "target_ratio": 1.0,
+  "question_set": "eval_core",
+  "model_key": "sonnet",
+  "model_id": "claude-sonnet-5-5",
+  "prompt_version": "v2",
+  "answer_settings": {
+    "prompt_version": "v2",
+    "workers": 1,
+    "max_tokens": 16,
+    "thinking": "between_tools",
+    "effort": null,
+    "temperature": null
+  },
+  "workers": 2,
+  "prices": {
+    "id": "claude-sonnet-5-5",
+    "thinking": "between_tools",
+    "input_usd_per_mtok": 2.0,
+    "output_usd_per_mtok": 10.0
+  },
+  "updated_utc": "2026-12-12T04:49:25+00:00"
+}
