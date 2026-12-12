@@ -191,8 +191,8 @@ Each method is one class with one method, `compress(document, question, target_r
 Five minutes, no API key, no model download:
 
 ```bash
-git clone https://github.com/xinwenzhang52/coms_007.git
-cd coms_007
+git clone https://github.com/xinwenzhang52/prompt-compression-qa.git
+cd prompt-compression-qa
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 pip install -e .
