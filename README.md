@@ -19,7 +19,8 @@ separately. The demo runs the same code as the experiments.
 [Environment](#environment) · [Run the demo](#run-the-demo) ·
 [Reproduce the results](#reproduce-the-results) · [Run the pipeline](#run-the-pipeline) ·
 [Tests](#tests) · [Performance](#performance) · [Error handling](#error-handling) ·
-[Troubleshooting](#troubleshooting) · [Layout](#layout) · [Limitations](#limitations)
+[Troubleshooting](#troubleshooting) · [Layout](#layout) · [Limitations](#limitations) ·
+[Proposal and what was delivered](#proposal-and-what-was-delivered)
 
 ## Results
 
@@ -76,6 +77,26 @@ What we found:
 7. **A router has room to help.** If each question could use a method that answers it
    correctly, accuracy at 25% would be 96.5% (`oracle.csv`). This is an upper bound and is
    optimistic, because some of those correct answers are lucky guesses.
+
+Hard and easy questions, reported separately as proposed. QuALITY marks a question as
+hard when annotators who had only a short time to skim the article got it wrong
+(1,065 hard and 1,021 easy questions in dev). Accuracy in percent, hard / easy:
+
+| Method | 25% kept | 50% kept | 75% kept |
+|---|---|---|---|
+| Full article | | | 76.2 / 90.6 at 100% |
+| Keep the end | 55.9 / 67.7 | 64.2 / 78.3 | 74.0 / 85.9 |
+| BM25 chunk selection | 62.5 / 80.2 | 69.9 / 87.3 | 74.2 / 89.8 |
+| Embedding chunk selection | 64.4 / 80.8 | 72.2 / 87.1 | 73.5 / 91.0 |
+| Selective Context | 29.2 / 41.0 | 61.2 / 78.9 | 71.9 / 87.0 |
+| LLMLingua-2 | 55.6 / 74.4 | 65.8 / 85.8 | 73.2 / 89.7 |
+| LongLLMLingua | 62.4 / 78.9 | 66.8 / 84.3 | 68.8 / 87.4 |
+| Custom | 62.8 / 83.2 | 68.7 / 84.4 | 72.5 / 89.3 |
+| LLM summary | 68.1 / 83.0 | 71.1 / 86.1 | 73.5 / 87.2 |
+
+Hard questions lose more under compression: at 25% kept, BM25 is 13.7 points below the
+full article on hard questions and 10.4 points below on easy ones. Every method and both
+columns are in `results/summary_eval.csv` (`accuracy_hard`, `accuracy_easy`).
 
 ![Accuracy by tokens kept](results/analysis/eval_haiku_v2/accuracy_vs_retention.png)
 
@@ -490,7 +511,8 @@ the demo and the experiments call the same compressors and the same answer code.
 ## Limitations
 
 - One answer model (Claude Haiku 5.5), one data set, and multiple-choice questions only.
-  The ranking of methods may differ for a larger model or for open-ended answers.
+  The proposal also planned Claude Sonnet 5.5 on a subset; that run was not made. The
+  ranking of methods may differ for a larger model or for open-ended answers.
 - The answer model is not deterministic, and each configuration was run once on dev.
 - Retrieval methods keep whole chunks, so they use a little less than the budget
   (about 24% at a 25% target); LLMLingua-2 undershoots more (22% at 25%). The summary
@@ -502,6 +524,25 @@ the demo and the experiments call the same compressors and the same answer code.
 - The evidence chunk in `find_cases.py` is a BM25 guess, not an annotation.
 - The hybrid method was run on the pilot set only and is not part of the comparison.
 - The routing upper bound is an oracle. No router was trained.
+
+## Proposal and what was delivered
+
+| Proposed (October 26) | Delivered | Where |
+|---|---|---|
+| End-to-end comparison of existing compression methods, counting the compression step's own time and cost | Done, on all 2,086 dev questions | [Results](#results), `results/summary_eval.csv` |
+| Five methods: truncation; BM25 and embedding chunk selection; LLMLingua-2; LongLLMLingua; Selective Context | All five, at every budget | [Methods](#methods) |
+| 25%, 50%, and 75% retention, actual token counts, an uncompressed baseline | Done; a no-passage reference was added | `actual_ratio` in the summary |
+| A hybrid approach that combines methods, compared with the best single method | Two combinations were built. `custom` (embedding retrieval, then LLMLingua-2) is evaluated on all of dev: it ties the best single local methods at 25% and is below them at 50% and 75%. `hybrid` (BM25, then LLMLingua-2) was run on the pilot set only. A question-focused LLM summary was added as a sixth kind of method. | [Results](#results), `src/pcqa/compressors/custom.py`, `hybrid.py` |
+| Tune on train, evaluate on held-out dev, report hard questions separately | Done | [Question sets](#question-sets), the hard / easy table |
+| Accuracy, tokens kept, compression time, end-to-end latency and cost, including auxiliary API calls | Done. Local compression is reported as time and model size, not as money. | `results/summary_eval.csv`, `results/latency/`, [Environment](#environment) |
+| Paired comparisons, document-level bootstrap intervals, accuracy-cost curves | Done | `paired.csv`, `src/pcqa/stats.py`, the two figures |
+| Fixed-length against sentence-preserving chunking ablation | Done: sentence-aligned chunks are better in one of six comparisons | `paired.csv`, `notebooks/results.ipynb` |
+| Failure analysis: missing evidence and distorted context | Done for BM25 at 25%, with a heuristic evidence chunk | `cases_r0.25.md`, `evidence.csv` |
+| Interactive web demo showing compressed context, answers, tokens, cost, and latency | Done | `demo/`, [Run the demo](#run-the-demo) |
+| Reproducible repository with configurations, results, tests, README and tutorial; a fresh-environment check | Done; the quick start and the rebuild of the results were checked in a fresh clone | this file |
+| A labeled replay or recording in case the API fails | Done: the demo falls back to a labeled backup or saved answer | `demo/README.md` |
+| Answer models: Claude Haiku 5.5 and Claude Sonnet 5.5 | **Changed: Haiku 5.5 only.** The planned Sonnet run on a shared subset was not made, so the results hold for one answer model. | [Limitations](#limitations) |
+| Batch processing where suitable, within a $60 API budget | The runs cost about $54 with parallel calls; the Batch API was not used. | [Environment](#environment) |
 
 `docs/TA_FEEDBACK.md` lists the feedback from the proposal discussion and where each
 point is addressed.
