@@ -123,6 +123,23 @@ passages and the same prompt. Accuracy in percent on those 720 questions:
   at 25% (83.8) reaches about the accuracy of Haiku with the full article (84.6), at five
   times the cost.
 
+Why only the 25% budget was run with Sonnet:
+
+- **It is the budget that tests the question.** The check asks whether the ranking of
+  methods depends on the answer model. The methods differ most at 25%: with Haiku on all
+  of dev, chunk selection is 9.5 to 10.8 points above the best truncation at 25%, 7.3 to
+  8.4 at 50%, and only 2.0 to 2.3 at 75%.
+- **The subset could not resolve the 75% gap.** On 720 questions the interval of a paired
+  difference is about ±3 to ±5 points (see the intervals above). A gap of about 2 points
+  would most likely come out as "not significant" whatever the truth is, so that run
+  would cost money without answering anything.
+- **Cost.** Sonnet's input price is 20 times Haiku's. The 50% and 75% budgets for the same
+  three methods would add about $47, and the project is already above the $60 budget of
+  the proposal.
+
+So the Sonnet result is claimed for 25% kept only. The 50% budget would be informative
+(the expected gap is large enough to detect on 720 questions) and is left as future work.
+
 Limits: one budget (25%), three methods, 720 questions, one run. The answers are in
 `results/answers/eval_core/sonnet_v2/` and the summary in `results/summary_eval_core.csv`;
 the Haiku column is the dev run restricted to the same questions (the notebook computes it).
